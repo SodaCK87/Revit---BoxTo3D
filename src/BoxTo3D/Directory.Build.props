@@ -1,0 +1,7 @@
+<Project>
+  <!-- BaseIntermediateOutputPath 要在 SDK 匯入前定才有效，所以放這裡：各 Revit 版本的 restore 與 obj 分開，連續建不同年份不互相覆寫 -->
+  <PropertyGroup>
+    <RevitVersion Condition="'$(RevitVersion)' == ''">2025</RevitVersion>
+    <BaseIntermediateOutputPath>obj\$(RevitVersion)\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

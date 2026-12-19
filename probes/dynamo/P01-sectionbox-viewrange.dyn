@@ -1,0 +1,89 @@
+{
+  "Uuid": "1b833dbf-f863-520d-a83a-ee04c0e90d75",
+  "IsCustomNode": false,
+  "Description": "BoxTo3D 探針 P01-sectionbox-viewrange：結果寫到 probes/out/P01-sectionbox-viewrange.json",
+  "Name": "P01-sectionbox-viewrange",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [],
+  "Outputs": [],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "# P01：讀樓層、平面視圖範圍與所有 3D 視圖的剖面框，寫成 JSON。\n# 兩個用途：\n# 1. 驗「手寫的 .dyn 能不能被 Dynamo Player 載入」：拿內建轉向至視圖的 {3D} 剖面框比對已知數字（Z＝5739～8282）。\n# 2. 第一版驗收：讀「框選3D - 使用者名稱」的剖面框，Z 下緣要等於 L3 平面的視景深度（2464），不是 5739。\n# 由 tools/make_dyn.py 包成同名 .dyn；OUT_PATH 的佔位字會換成這份 repo 的 probes/out 絕對路徑。\nimport clr\nimport json\nimport os\nimport sys\nimport traceback\n\nclr.AddReference('RevitAPI')\nclr.AddReference('RevitServices')\nfrom Autodesk.Revit.DB import *\nfrom RevitServices.Persistence import DocumentManager\n\nOUT_PATH = os.path.join('D:/Github/Revit---BoxTo3D/probes/out', 'P01-sectionbox-viewrange.json')\nTOL_MM = 3.0\n\nresult = {'probe': 'P01-sectionbox-viewrange', 'python': sys.version}\n\n\ndef mm(ft):\n    return round(UnitUtils.ConvertFromInternalUnits(ft, UnitTypeId.Millimeters), 1)\n\n\ndef id_value(eid):\n    return eid.Value if hasattr(eid, 'Value') else eid.IntegerValue\n\n\ndef plane_info(doc, vr, plane):\n    lid = vr.GetLevelId(plane)\n    info = {'offset_mm': mm(vr.GetOffset(plane)), 'level_id': id_value(lid)}\n    for name in ('Unlimited', 'LevelAbove', 'LevelBelow', 'Current'):\n        if lid.Equals(getattr(PlanViewRange, name)):\n            info['special'] = name\n    lvl = doc.GetElement(lid)\n    if isinstance(lvl, Level):\n        info['level'] = lvl.Name\n        info['elevation_mm'] = mm(lvl.ProjectElevation + vr.GetOffset(plane))\n    return info\n\n\ndef plan_info(doc, v):\n    vr = v.GetViewRange()\n    planes = {}\n    for key, plane in (('top', PlanViewPlane.TopClipPlane), ('cut', PlanViewPlane.CutPlane),\n                       ('bottom', PlanViewPlane.BottomClipPlane), ('view_depth', PlanViewPlane.ViewDepthPlane)):\n        planes[key] = plane_info(doc, vr, plane)\n    return {\n        'name': v.Name,\n        'type': str(v.ViewType),\n        'gen_level': v.GenLevel.Name if v.GenLevel else None,\n        'right': [round(v.RightDirection.X, 6), round(v.RightDirection.Y, 6), round(v.RightDirection.Z, 6)],\n        'up': [round(v.UpDirection.X, 6), round(v.UpDirection.Y, 6), round(v.UpDirection.Z, 6)],\n        'view_range': planes,\n    }\n\n\ndef box_info(v):\n    bb = v.GetSectionBox()\n    t = bb.Transform\n    pts = []\n    for x in (bb.Min.X, bb.Max.X):\n        for y in (bb.Min.Y, bb.Max.Y):\n            for z in (bb.Min.Z, bb.Max.Z):\n                pts.append(t.OfPoint(XYZ(x, y, z)))\n    return {\n        'name': v.Name,\n        'world_x_mm': [mm(min(p.X for p in pts)), mm(max(p.X for p in pts))],\n        'world_y_mm': [mm(min(p.Y for p in pts)), mm(max(p.Y for p in pts))],\n        'world_z_mm': [mm(min(p.Z for p in pts)), mm(max(p.Z for p in pts))],\n        'basis_x': [round(t.BasisX.X, 6), round(t.BasisX.Y, 6), round(t.BasisX.Z, 6)],\n        'basis_z': [round(t.BasisZ.X, 6), round(t.BasisZ.Y, 6), round(t.BasisZ.Z, 6)],\n    }\n\n\ndef near(a, b):\n    return abs(a - b) <= TOL_MM\n\n\ntry:\n    doc = DocumentManager.Instance.CurrentDBDocument\n    app = doc.Application\n    result['revit'] = app.VersionNumber + ' ' + app.VersionBuild\n    result['document'] = doc.Title\n    result['user'] = app.Username\n\n    levels = sorted(FilteredElementCollector(doc).OfClass(Level), key=lambda l: l.ProjectElevation)\n    result['levels_mm'] = dict((l.Name, mm(l.ProjectElevation)) for l in levels)\n\n    active = DocumentManager.Instance.CurrentUIDocument.ActiveView\n    result['active_view'] = active.Name\n\n    plans = [v for v in FilteredElementCollector(doc).OfClass(ViewPlan)\n             if not v.IsTemplate and v.GenLevel is not None and v.GenLevel.Name == 'L3'\n             and v.ViewType in (ViewType.FloorPlan, ViewType.CeilingPlan)]\n    result['l3_plans'] = [plan_info(doc, v) for v in plans]\n\n    boxes = [box_info(v) for v in FilteredElementCollector(doc).OfClass(View3D)\n             if not v.IsTemplate and v.IsSectionBoxActive]\n    result['section_boxes'] = boxes\n\n    checks = {}\n    o2v = [b for b in boxes if b['name'].startswith('{3D')]\n    if o2v:\n        z = o2v[0]['world_z_mm']\n        checks['orient_to_view_z_mm'] = z\n        checks['orient_to_view_matches'] = near(z[0], 5739) and near(z[1], 8282)\n    mine = [b for b in boxes if b['name'].startswith(u'框選3D')]\n    if mine:\n        z = mine[0]['world_z_mm']\n        checks['boxto3d_z_mm'] = z\n        checks['boxto3d_bottom_is_view_depth'] = near(z[0], 2464)\n    result['checks'] = checks\nexcept Exception:\n    result['error'] = traceback.format_exc()\n\nos.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)\nwith open(OUT_PATH, 'w', encoding='utf-8') as f:\n    json.dump(result, f, ensure_ascii=False, indent=2)\nOUT = OUT_PATH\n",
+      "Engine": "CPython3",
+      "EngineName": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "912a4a13313c5e1fade27c235a560302",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "d132021e7eff51b89f7e488a5983ef93",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    }
+  ],
+  "Connectors": [],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [],
+  "Author": "BoxTo3D",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "912a4a13313c5e1fade27c235a560302",
+        "Name": "P01-sectionbox-viewrange",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 0.0
+      }
+    ],
+    "Annotations": [],
+    "X": 0.0,
+    "Y": 0.0,
+    "Zoom": 1.0
+  }
+}

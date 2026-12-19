@@ -1,0 +1,22 @@
+# 建置產物（可重建：dotnet build src\BoxTo3D -p:RevitVersion=<年>）
+**/bin/
+**/obj/
+
+# 測試產出
+TestResults/
+
+# Dynamo 探針的輸出（每次執行覆寫，只給這台讀）
+probes/out/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+
+# 診斷輸出與憑證
+*.log
+*.pfx
+
+# Python 快取（tools\*.py）
+__pycache__/
