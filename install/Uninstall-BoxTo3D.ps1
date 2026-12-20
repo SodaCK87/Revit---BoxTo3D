@@ -19,7 +19,7 @@ $target = Join-Path $PluginsRoot 'BoxTo3D.bundle'
 $userData = Join-Path $env:APPDATA 'BoxTo3D'
 
 Write-Host ''
-Write-Host '=== 移除 BoxTo3D（框選 3D）==='
+Write-Host '=== 移除 BoxTo3D（局部 3D）==='
 Write-Host ''
 
 if (Get-Process -Name $RevitProcessName -ErrorAction SilentlyContinue) {

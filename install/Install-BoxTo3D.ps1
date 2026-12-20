@@ -23,7 +23,7 @@ if (-not $SourceBundle) { $SourceBundle = Join-Path $PSScriptRoot 'BoxTo3D.bundl
 $target = Join-Path $PluginsRoot 'BoxTo3D.bundle'
 
 Write-Host ''
-Write-Host '=== 安裝 BoxTo3D（框選 3D）==='
+Write-Host '=== 安裝 BoxTo3D（局部 3D）==='
 Write-Host ''
 
 if (-not (Test-Path (Join-Path $SourceBundle 'PackageContents.xml'))) {
