@@ -21,6 +21,7 @@
 15. 範例模型在 `C:\Program Files\Autodesk\Revit 2025\Samples`，Snowdon Towers 的 HVAC 與 Architectural 要一起複製到暫存資料夾，連結才載得到。
 16. 要用 computer-use 操作 Revit 先問使用者；拿到全螢幕控制先把 Claude 視窗最小化，Revit 的選單用助記鍵加方向鍵操作。
 17. 改完文件跑 `python -X utf8 tools\check_docs.py`，要 rc=0。
+18. 對話框裡每一項設定都要記住上次按確定時的值，下次開啟照原樣帶入（使用者定案）。
 
 ## 文件地圖
 

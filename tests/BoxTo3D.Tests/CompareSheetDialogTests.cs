@@ -133,7 +133,7 @@ namespace BoxTo3D.Tests
                 d.ReplaceRadio.Checked = true;
             var client = new Rectangle(Point.Empty, d.ClientSize);
             var controls = d.Controls.Cast<Control>().ToList();
-            Assert.That(controls.Count, Is.EqualTo(17));
+            Assert.That(controls.Count, Is.EqualTo(19));
             foreach (var c in controls)
                 Assert.That(client.Contains(c.Bounds), Is.True, $"{c.GetType().Name}「{c.Text}」{c.Bounds} 超出 {d.ClientSize}");
             for (int i = 0; i < controls.Count; i++)
@@ -157,7 +157,7 @@ namespace BoxTo3D.Tests
         public void 標籤與按鈕的字不被截()
         {
             using var d = new CompareSheetDialog(Levels, new int[0], 50);
-            var labels = new[] { d.DescriptionLabel, d.HelpLabel, d.LevelsLabel, d.OffsetLabel, d.UnitLabel, d.SheetLabel, d.ActionLabel, d.HintLabel, d.PickHintLabel };
+            var labels = new[] { d.DescriptionLabel, d.HelpLabel, d.LevelsLabel, d.OffsetLabel, d.UnitLabel, d.SheetLabel, d.SheetNameLabel, d.ActionLabel, d.HintLabel, d.PickHintLabel };
             foreach (var l in labels)
             {
                 var need = TextRenderer.MeasureText(l.Text, l.Font);
@@ -292,6 +292,127 @@ namespace BoxTo3D.Tests
                 Assert.That(d.Choice.IsNewSheet, Is.True);
                 Assert.That(d.Choice.ReplaceGroupId, Is.Null);
             }
+        }
+
+        // ---- 記住上次的選擇 ----
+
+        [Test]
+        public void 記住新增一張圖紙_預設選新增並退回新增一組()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50, Sheets, Sheets.Count, "框選對照 - ben - 3", replace: true, replaceGroupIndex: 2);
+            Assert.That(d.SelectedSheetIndex, Is.EqualTo(-1));
+            Assert.That(d.SheetCombo.SelectedItem, Is.EqualTo(CompareSheetDialog.NewSheetText));
+            Assert.That(d.NewGroupRadio.Checked, Is.True, "新增一張圖紙沒有組可取代");
+            Assert.That(d.ReplaceRadio.Enabled, Is.False);
+        }
+
+        [Test]
+        public void 記住取代_預選取代與記住的組()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50, Sheets, 0, replace: true, replaceGroupIndex: 2);
+            Assert.That(d.ReplaceRadio.Checked, Is.True);
+            Assert.That(d.GroupCombo.Enabled, Is.True);
+            Assert.That(((GroupSummary)d.GroupCombo.SelectedItem).GroupIndex, Is.EqualTo(2));
+            d.Accept();
+            Assert.That((d.Choice.ReplaceGroupId, d.Choice.ReplaceGroupIndex), Is.EqualTo(("g-2", (int?)2)));
+        }
+
+        [Test]
+        public void 記住取代_組序號不在了選第一組()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50, Sheets, 0, replace: true, replaceGroupIndex: 7);
+            Assert.That(d.ReplaceRadio.Checked, Is.True);
+            Assert.That(d.GroupCombo.SelectedIndex, Is.EqualTo(0));
+            using var none = new CompareSheetDialog(Levels, new[] { 1 }, 50, Sheets, 0, replace: true);
+            Assert.That(none.GroupCombo.SelectedIndex, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void 記住取代_圖紙沒有組_退回新增一組()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50, Sheets, 1, replace: true, replaceGroupIndex: 1);
+            Assert.That(d.NewGroupRadio.Checked, Is.True);
+            Assert.That(d.ReplaceRadio.Checked, Is.False);
+            d.Accept();
+            Assert.That((d.Choice.ReplaceGroupId, d.Choice.ReplaceGroupIndex), Is.EqualTo(((string)null, (int?)null)));
+        }
+
+        [Test]
+        public void 沒記住取代_預設新增一組()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50, Sheets, 0, replace: false, replaceGroupIndex: 2);
+            Assert.That(d.NewGroupRadio.Checked, Is.True);
+        }
+
+        // ---- 圖紙名稱 ----
+
+        [Test]
+        public void 名稱欄_既有圖紙帶入目前名稱_新增帶入預設名稱_切換跟著換()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50, Sheets, 0, "框選對照 - ben - 3");
+            Assert.That(d.SheetNameInput.Text, Is.EqualTo("框選對照 - ben"));
+            d.SheetCombo.SelectedIndex = 1;
+            Assert.That(d.SheetNameInput.Text, Is.EqualTo("框選對照 - ben - 2"));
+            d.SheetNameInput.Text = "我改過的";
+            d.SheetCombo.SelectedIndex = 2;
+            Assert.That(d.SheetNameInput.Text, Is.EqualTo("框選對照 - ben - 3"));
+            d.SheetCombo.SelectedIndex = 0;
+            Assert.That(d.SheetNameInput.Text, Is.EqualTo("框選對照 - ben"));
+        }
+
+        [Test]
+        public void 名稱欄_沒給預設名稱用框選對照()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50, new List<SheetTarget>(), 0);
+            Assert.That(d.SheetNameInput.Text, Is.EqualTo(CompareNaming.SheetNamePrefix));
+        }
+
+        [Test]
+        public void 按確定_帶回清理過的圖紙名稱()
+        {
+            using var d = WithSheets(0);
+            d.SheetNameInput.Text = "  2F:3F 對照?  ";
+            d.Accept();
+            Assert.That(d.Choice.SheetName, Is.EqualTo("2F_3F 對照_"));
+        }
+
+        [Test]
+        public void 名稱空白或清完是空的_確定鈕停用並提示_按確定沒有結果()
+        {
+            using var d = WithSheets(0);
+            foreach (var blank in new[] { "", "   " })
+            {
+                d.SheetNameInput.Text = blank;
+                Assert.That(d.OkButton.Enabled, Is.False, $"「{blank}」");
+                Assert.That(d.HintLabel.Text, Is.EqualTo(CompareSheetDialog.NoNameMessage));
+                d.Accept();
+                Assert.That(d.Choice, Is.Null);
+                Assert.That(d.DialogResult, Is.EqualTo(DialogResult.None));
+            }
+            d.LevelList.ClearSelected();
+            Assert.That(d.HintLabel.Text, Is.EqualTo(CompareSheetDialog.NoLevelMessage), "兩個都缺先提示樓層");
+            d.LevelList.SetSelected(1, true);
+            d.SheetNameInput.Text = "新名稱";
+            Assert.That(d.OkButton.Enabled, Is.True);
+            Assert.That(d.HintLabel.Text, Is.Empty);
+        }
+
+        [Test]
+        public void 名稱欄在圖紙下拉正下方_同寬_容得下名稱_錯誤提示不被截()
+        {
+            using var d = WithSheets(0);
+            Assert.That(d.SheetNameInput.Left, Is.EqualTo(d.SheetCombo.Left));
+            Assert.That(d.SheetNameInput.Width, Is.EqualTo(d.SheetCombo.Width));
+            Assert.That(d.SheetNameInput.Top, Is.GreaterThan(d.SheetCombo.Bottom));
+            Assert.That(d.SheetNameInput.Bottom, Is.LessThan(d.NewGroupRadio.Top));
+            Assert.That(d.SheetNameInput.Height, Is.GreaterThanOrEqualTo(TextRenderer.MeasureText("樓", d.SheetNameInput.Font).Height));
+            int widest = Sheets.Select(s => s.Name).Max(t => TextRenderer.MeasureText(t, d.SheetNameInput.Font).Width);
+            Assert.That(d.SheetNameInput.ClientSize.Width, Is.GreaterThanOrEqualTo(widest + 4));
+            Assert.That(d.SheetNameLabel.Right, Is.LessThanOrEqualTo(d.SheetNameInput.Left));
+            d.SheetNameInput.Text = "";
+            var need = TextRenderer.MeasureText(d.HintLabel.Text, d.HintLabel.Font);
+            Assert.That(d.HintLabel.Width, Is.GreaterThanOrEqualTo(need.Width));
+            Assert.That(d.HintLabel.Height, Is.GreaterThanOrEqualTo(need.Height));
         }
 
         [Test]

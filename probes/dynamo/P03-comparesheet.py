@@ -151,7 +151,7 @@ try:
         lr = json.load(f)
     entry['last_run'] = dict((k, lr.get(k)) for k in (
         'time', 'revit', 'addin_version', 'result', 'mode', 'plan', 'plan_type', 'picked_min_mm', 'picked_max_mm', 'frame_flipped',
-        'offset_mm', 'group_id', 'group_index', 'sheet_number', 'sheet_created', 'sheet_choice', 'sheet_mark_added',
+        'offset_mm', 'group_id', 'group_index', 'sheet_number', 'sheet_name', 'sheet_renamed', 'sheet_created', 'sheet_choice', 'sheet_mark_added',
         'group_action', 'replaced_group_id', 'replaced_group_index', 'replaced_top_mm', 'replaced_bottom_mm',
         'below_groups', 'shift_mm', 'levels', 'error',
         'execute_started_at', 'execute_ended_at', 'previous_end_at', 'previous_command', 'previous_result',
@@ -268,6 +268,11 @@ try:
         sheet_mark = read_mark(sheets[0], schema) if sheets else None
         checks['sheet_marked'] = sheet_mark is not None and sheet_mark['role'] == 'sheet' and sheet_mark['group_id'] == ''
         entry['sheet']['sheet_mark'] = sheet_mark
+        # 圖紙名稱：對話框可改名，實際 Name 要等於紀錄的名稱（舊版紀錄沒有 sheet_name 就不檢查）
+        has_name = 'sheet_name' in lr
+        if has_name:
+            entry['sheet']['name'] = sheets[0].Name if sheets else None
+            checks['sheet_name_matches'] = bool(sheets) and sheets[0].Name == lr.get('sheet_name')
         replace = lr.get('group_action') == 'replace'
         if sheets:
             sheet = sheets[0]
@@ -375,6 +380,8 @@ try:
                 'section_box_active', 'no_view_template', 'scale_100', 'categories_hidden', 'crop_fits_section_box',
                 'sheet_found', 'sheet_marked', 'all_on_sheet', 'same_row', 'left_to_right_by_elevation',
                 'no_overlap', 'title_found']
+        if has_name:
+            keys += ['sheet_name_matches']
         if replace:
             keys += ['old_group_gone', 'group_index_kept', 'at_original_top', 'below_gaps_kept']
         else:

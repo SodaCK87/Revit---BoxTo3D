@@ -9,7 +9,7 @@ namespace BoxTo3D.Ui
 {
     /// <summary>
     /// 對照圖紙對話框按確定後的選擇：排序後樓層清單的索引（由低到高）、外擴（公分）、
-    /// 放到哪張圖紙（傳入清單的索引，-1＝新增一張）與要取代的組（null＝新增一組）。
+    /// 放到哪張圖紙（傳入清單的索引，-1＝新增一張）、要取代的組（null＝新增一組）與圖紙名稱（已清掉 Revit 不接受的字元）。
     /// </summary>
     public sealed class CompareSheetChoice
     {
@@ -17,13 +17,18 @@ namespace BoxTo3D.Ui
         public double OffsetCm { get; }
         public int SheetIndex { get; }
         public string ReplaceGroupId { get; }
+        public int? ReplaceGroupIndex { get; }
+        public string SheetName { get; }
 
-        public CompareSheetChoice(IReadOnlyList<int> indices, double offsetCm, int sheetIndex = -1, string replaceGroupId = null)
+        public CompareSheetChoice(IReadOnlyList<int> indices, double offsetCm, int sheetIndex = -1, string replaceGroupId = null,
+            string sheetName = null, int? replaceGroupIndex = null)
         {
             Indices = indices;
             OffsetCm = offsetCm;
             SheetIndex = sheetIndex;
             ReplaceGroupId = replaceGroupId;
+            ReplaceGroupIndex = replaceGroupId == null ? null : replaceGroupIndex;
+            SheetName = sheetName;
         }
 
         public bool IsNewSheet => SheetIndex < 0;
@@ -39,6 +44,7 @@ namespace BoxTo3D.Ui
     public sealed class CompareSheetDialog : Form
     {
         internal const string NoLevelMessage = "請至少選一層。";
+        internal const string NoNameMessage = "圖紙名稱不可空白。";
         internal const string HelpText = "按住 Ctrl 點選可加選或取消，按住 Shift 點選可連續選取。";
         internal const string NewSheetText = "新增一張圖紙";
         internal const string NewGroupText = "新增一組（加在最下面）";
@@ -59,6 +65,8 @@ namespace BoxTo3D.Ui
         internal readonly Label UnitLabel;
         internal readonly Label SheetLabel;
         internal readonly ComboBox SheetCombo;
+        internal readonly Label SheetNameLabel;
+        internal readonly TextBox SheetNameInput;
         internal readonly Label ActionLabel;
         internal readonly RadioButton NewGroupRadio;
         internal readonly RadioButton ReplaceRadio;
@@ -69,6 +77,7 @@ namespace BoxTo3D.Ui
         internal readonly Button CloseButton;
 
         private readonly IReadOnlyList<SheetTarget> _sheets;
+        private readonly string _newSheetName;
 
         /// <summary>按確定後才有值；取消或關閉視窗時為 null。</summary>
         public CompareSheetChoice Choice { get; private set; }
@@ -77,12 +86,17 @@ namespace BoxTo3D.Ui
         /// <param name="selected">預選的索引；超出範圍的略過。</param>
         /// <param name="sheets">外掛建過的對照圖紙；下拉清單在它們後面補一項「新增一張圖紙」。</param>
         /// <param name="sheetIndex">預設選的圖紙（下拉清單的索引，等於 sheets.Count 就是「新增一張圖紙」）；超出範圍用 0。</param>
+        /// <param name="newSheetName">選「新增一張圖紙」時名稱欄帶入的預設名稱；null 用「框選對照」。</param>
+        /// <param name="replace">上次選的是「取代某一組」：預設圖紙有組可取代時預選取代，否則退回新增一組。</param>
+        /// <param name="replaceGroupIndex">上次取代的組序號；這張圖紙上沒有這組就選第一組。</param>
         public CompareSheetDialog(IReadOnlyList<LevelEntry> levels, IEnumerable<int> selected, double offsetCm,
-            IReadOnlyList<SheetTarget> sheets = null, int sheetIndex = 0)
+            IReadOnlyList<SheetTarget> sheets = null, int sheetIndex = 0,
+            string newSheetName = null, bool replace = false, int? replaceGroupIndex = null)
         {
             if (levels == null || levels.Count == 0)
                 throw new ArgumentException("沒有樓層。", nameof(levels));
             _sheets = sheets ?? new List<SheetTarget>();
+            _newSheetName = string.IsNullOrWhiteSpace(newSheetName) ? CompareNaming.SheetNamePrefix : newSheetName;
 
             SuspendLayout();
             AutoScaleDimensions = new SizeF(96F, 96F);
@@ -104,6 +118,7 @@ namespace BoxTo3D.Ui
             OffsetLabel = NewLabel("上下外擴", Palette.Text1);
             UnitLabel = NewLabel("公分", Palette.Text1);
             SheetLabel = NewLabel("圖紙", Palette.Text1);
+            SheetNameLabel = NewLabel("圖紙名稱", Palette.Text1);
             ActionLabel = NewLabel("這次要", Palette.Text1);
             HintLabel = new Label { AutoSize = false, ForeColor = Palette.Warn, BackColor = Color.Transparent, Text = string.Empty };
             PickHintLabel = NewLabel(LevelRangeDialog.PickHintText, Palette.Text1);
@@ -136,6 +151,12 @@ namespace BoxTo3D.Ui
             SheetCombo = NewCombo();
             SheetCombo.Items.AddRange(_sheets.Cast<object>().ToArray());
             SheetCombo.Items.Add(NewSheetText);
+            SheetNameInput = new TextBox
+            {
+                BackColor = Palette.PanelWhite,
+                ForeColor = Palette.Text1,
+                BorderStyle = BorderStyle.FixedSingle,
+            };
             GroupCombo = NewCombo();
             NewGroupRadio = NewRadio(NewGroupText);
             ReplaceRadio = NewRadio(ReplaceText);
@@ -156,7 +177,7 @@ namespace BoxTo3D.Ui
             {
                 DescriptionLabel, HelpLabel, LevelsLabel, LevelList,
                 OffsetLabel, OffsetInput, UnitLabel,
-                SheetLabel, SheetCombo, ActionLabel, NewGroupRadio, ReplaceRadio, GroupCombo,
+                SheetLabel, SheetCombo, SheetNameLabel, SheetNameInput, ActionLabel, NewGroupRadio, ReplaceRadio, GroupCombo,
                 HintLabel, PickHintLabel, OkButton, CloseButton,
             });
 
@@ -168,11 +189,30 @@ namespace BoxTo3D.Ui
 
             SheetCombo.SelectedIndex = sheetIndex >= 0 && sheetIndex < SheetCombo.Items.Count ? sheetIndex : 0;
             FillGroups();
+            FillSheetName();
+            // 上次選取代：這張圖紙有組才預選取代，組序號不在了就留在 FillGroups 預選的第一組
+            if (replace && CanReplace)
+            {
+                ReplaceRadio.Checked = true;
+                if (replaceGroupIndex.HasValue)
+                {
+                    for (int i = 0; i < GroupCombo.Items.Count; i++)
+                    {
+                        if (((GroupSummary)GroupCombo.Items[i]).GroupIndex == replaceGroupIndex.Value)
+                        {
+                            GroupCombo.SelectedIndex = i;
+                            break;
+                        }
+                    }
+                }
+            }
             SheetCombo.SelectedIndexChanged += (s, e) =>
             {
                 FillGroups();
+                FillSheetName();
                 UpdateState();
             };
+            SheetNameInput.TextChanged += (s, e) => UpdateState();
             NewGroupRadio.CheckedChanged += (s, e) => UpdateState();
             ReplaceRadio.CheckedChanged += (s, e) => UpdateState();
 
@@ -181,8 +221,13 @@ namespace BoxTo3D.Ui
             ResumeLayout(false);
         }
 
-        /// <summary>至少選一層才可以按確定。</summary>
-        public bool IsValid => LevelList.SelectedIndices.Count > 0;
+        /// <summary>至少選一層、圖紙名稱清理後不是空的，才可以按確定。</summary>
+        public bool IsValid => HasLevels && CleanSheetName.Length > 0;
+
+        private bool HasLevels => LevelList.SelectedIndices.Count > 0;
+
+        /// <summary>名稱欄清掉 Revit 不接受的字元、去頭尾空白後的名稱。</summary>
+        public string CleanSheetName => ViewNaming.Clean(SheetNameInput.Text);
 
         /// <summary>目前選的索引，由低到高。</summary>
         public List<int> SelectedIndices => LevelList.SelectedIndices.Cast<int>().OrderBy(i => i).ToList();
@@ -202,7 +247,9 @@ namespace BoxTo3D.Ui
         {
             if (!IsValid)
                 return;
-            Choice = new CompareSheetChoice(SelectedIndices, (double)OffsetInput.Value, SelectedSheetIndex, SelectedGroup?.GroupId);
+            var group = SelectedGroup;
+            Choice = new CompareSheetChoice(SelectedIndices, (double)OffsetInput.Value, SelectedSheetIndex, group?.GroupId,
+                CleanSheetName, group?.GroupIndex);
             DialogResult = DialogResult.OK;
         }
 
@@ -227,7 +274,7 @@ namespace BoxTo3D.Ui
             OkButton.BackColor = ok ? Palette.Accent : Palette.DisabledBack;
             OkButton.ForeColor = ok ? Palette.OnAccent : Palette.DisabledText;
             OkButton.FlatAppearance.BorderColor = ok ? Palette.Accent : Palette.Line2;
-            HintLabel.Text = ok ? string.Empty : NoLevelMessage;
+            HintLabel.Text = ok ? string.Empty : !HasLevels ? NoLevelMessage : NoNameMessage;
 
             // 新增一張圖紙、或圖紙上沒有組：取代停用，已選取代就退回新增一組
             bool canReplace = CanReplace;
@@ -249,6 +296,13 @@ namespace BoxTo3D.Ui
             if (GroupCombo.Items.Count > 0)
                 GroupCombo.SelectedIndex = 0;
             GroupCombo.EndUpdate();
+        }
+
+        /// <summary>名稱欄換成目前圖紙的名稱；「新增一張圖紙」帶新圖紙會用的預設名稱。改過的字會被蓋掉（使用者定案可接受）。</summary>
+        private void FillSheetName()
+        {
+            int i = SelectedSheetIndex;
+            SheetNameInput.Text = i >= 0 ? _sheets[i].Name : _newSheetName;
         }
 
         private void DrawComboItem(object sender, DrawItemEventArgs e)
@@ -287,12 +341,12 @@ namespace BoxTo3D.Ui
 
         private void DoLayout(string[] items)
         {
-            foreach (var l in new[] { DescriptionLabel, HelpLabel, LevelsLabel, OffsetLabel, UnitLabel, SheetLabel, ActionLabel, PickHintLabel })
+            foreach (var l in new[] { DescriptionLabel, HelpLabel, LevelsLabel, OffsetLabel, UnitLabel, SheetLabel, SheetNameLabel, ActionLabel, PickHintLabel })
             {
                 var sz = TextRenderer.MeasureText(l.Text, Font);
                 l.Size = new Size(sz.Width + 4, sz.Height + 2);
             }
-            int labelW = new[] { LevelsLabel, OffsetLabel, SheetLabel, ActionLabel }.Max(l => l.Width);
+            int labelW = new[] { LevelsLabel, OffsetLabel, SheetLabel, SheetNameLabel, ActionLabel }.Max(l => l.Width);
             int fieldX = Pad + labelW + Gap;
 
             int textH = TextRenderer.MeasureText("樓", Font).Height;
@@ -331,6 +385,12 @@ namespace BoxTo3D.Ui
             SheetLabel.Location = new Point(Pad, y + (comboH - SheetLabel.Height) / 2);
             y += comboH + RowGap;
 
+            // 名稱欄與圖紙下拉同寬，容得下目前清單裡最長的名稱
+            int nameH = Math.Max(SheetNameInput.PreferredHeight, SheetNameLabel.Height);
+            SheetNameInput.SetBounds(fieldX, y, sheetW, nameH);
+            SheetNameLabel.Location = new Point(Pad, y + (nameH - SheetNameLabel.Height) / 2);
+            y += nameH + RowGap;
+
             foreach (var r in new[] { NewGroupRadio, ReplaceRadio })
             {
                 var sz = TextRenderer.MeasureText(r.Text, Font);
@@ -347,7 +407,8 @@ namespace BoxTo3D.Ui
             GroupCombo.DropDownWidth = groupW;
             y += ReplaceRadio.Height + RowGap;
 
-            var hintSize = TextRenderer.MeasureText(NoLevelMessage, Font);
+            var hintSize = new[] { NoLevelMessage, NoNameMessage }.Select(t => TextRenderer.MeasureText(t, Font))
+                .Aggregate((a, b) => new Size(Math.Max(a.Width, b.Width), Math.Max(a.Height, b.Height)));
             HintLabel.SetBounds(Pad, y, hintSize.Width + 4, hintSize.Height + 2);
             y += HintLabel.Height + RowGap;
 
@@ -361,6 +422,7 @@ namespace BoxTo3D.Ui
                 fieldX + listW,
                 UnitLabel.Right,
                 SheetCombo.Right,
+                SheetNameInput.Right,
                 NewGroupRadio.Right,
                 GroupCombo.Right,
                 DescriptionLabel.Right,

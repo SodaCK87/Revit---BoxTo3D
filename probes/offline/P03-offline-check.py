@@ -159,7 +159,7 @@ class ViewSheet(Elem):
 
     def __init__(self, number):
         super().__init__()
-        self.SheetNumber, self.vps = number, []
+        self.SheetNumber, self.Name, self.vps = number, '', []
 
     def GetAllViewports(self): return [vp.Id for vp in self.vps]
 
@@ -272,6 +272,7 @@ def build(*, user='ben', angle=0.0, vt=1, flip_view=False, picked=((-30000, 1200
 
     number = 'BXT-' + ''.join('_' if c in chr(92) + ':{}[]|;<>?`~' else c for c in user.strip())
     sheet = ViewSheet(number if sheet_seq == 1 else '%s-%d' % (number, sheet_seq))
+    sheet.Name = '框選對照 - %s' % user if sheet_seq == 1 else '框選對照 - %s - %d' % (user, sheet_seq)
     sheet.mark = dict(group_id='', group_index='', created='2026-12-20 14:05:00', creator=user, level='', offset_mm='', role='sheet')
     els = levels + [plan, sheet]
     world = {'views': {}, 'notes': {}, 'sheet': sheet, 'plan': plan, 'vps': {}}
@@ -304,7 +305,7 @@ def build(*, user='ben', angle=0.0, vt=1, flip_view=False, picked=((-30000, 1200
     gid, gidx = next((g[0], g[1]) for g in groups if g[0] == current)
     lr = {'time': 'x', 'result': 'ok', 'mode': 'compare_sheet', 'plan': 'L3', 'plan_type': 'FloorPlan' if vt == 1 else 'CeilingPlan',
           'picked_min_mm': '(%s, %s, 5740.4)' % picked[0], 'picked_max_mm': '(%s, %s, 5740.4)' % picked[1],
-          'offset_mm': offset_mm, 'group_id': gid, 'group_index': gidx, 'sheet_number': sheet.SheetNumber,
+          'offset_mm': offset_mm, 'group_id': gid, 'group_index': gidx, 'sheet_number': sheet.SheetNumber, 'sheet_name': sheet.Name,
           'group_action': 'append', 'levels': lr_levels_by_gid[gid]}
     if replaced:
         old = next(g for g in replaced if g[1] == gidx)
@@ -401,6 +402,10 @@ def title_other_group(w):
 def sheet_number_wrong(w):
     w['sheet'].SheetNumber = 'BXT-someone'
 
+
+
+def sheet_name_wrong(w):
+    w['sheet'].Name = '使用者改的名稱'
 
 # ---- 取代模式：原本 g-1（高 80）、g-2（高 80）、g-3（高 80）；g-2 被 g-new 取代 ----
 OLD3 = (('g-1', 1, ['L2', 'L3'], 80), ('g-2', 2, ['L3', 'L4', 'R2'], 80), ('g-3', 3, ['R2'], 80))
@@ -518,6 +523,10 @@ CASES = [
     ('對照_圖紙編號不對', dict(mutate=sheet_number_wrong), False),
     ('對照_紀錄的上一層名稱錯', dict(lr_patch=lr_top_wrong), False),
     ('正確_第2張圖紙', dict(sheet_seq=2), True),
+    ('正確_圖紙改名', dict(lr_patch=lambda lr: lr.update(sheet_name='2F 到 3F 對照'),
+                         mutate=lambda w: setattr(w['sheet'], 'Name', '2F 到 3F 對照')), True),
+    ('正確_舊版紀錄沒有sheet_name', dict(lr_patch=lambda lr: lr.pop('sheet_name')), True),
+    ('對照_圖紙名稱不符', dict(mutate=sheet_name_wrong), False),
     ('對照_3D還套著樣板', dict(mutate=template_kept), False),
     ('對照_比例不是100', dict(mutate=scale_wrong), False),
     ('對照_圖紙沒有圖紙標記', dict(mutate=sheet_unmarked), False),
@@ -563,6 +572,7 @@ SPECIFIC = [
     ('對照_3D還套著樣板', dict(mutate=template_kept), 'no_view_template'),
     ('對照_比例不是100', dict(mutate=scale_wrong), 'scale_100'),
     ('對照_圖紙沒有圖紙標記', dict(mutate=sheet_unmarked), 'sheet_marked'),
+    ('對照_圖紙名稱不符', dict(mutate=sheet_name_wrong), 'sheet_name_matches'),
     ('對照_取代_舊組3D沒刪', replaced_kw(120, mutate=old_view_left), 'old_group_gone'),
     ('對照_取代_舊組標題沒刪', replaced_kw(120, mutate=old_title_left), 'old_group_gone'),
     ('對照_取代_下面的組沒移而重疊_組距', replaced_kw(120, mutate=below_not_moved), 'below_gaps_kept'),

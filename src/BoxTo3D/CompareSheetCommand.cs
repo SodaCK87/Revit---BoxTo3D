@@ -85,13 +85,19 @@ namespace BoxTo3D
                 var targets = entries.Select(e => new SheetTarget(e.Sheet.SheetNumber, e.Sheet.Name,
                     CompareGroups.Summarize(e.Groups.Values.SelectMany(g => g.Marks),
                         n => rank.TryGetValue(n, out var r) ? r : int.MaxValue))).ToList();
-                int sheetDefault = CompareSheetMemory.ResolveSheet(remembered.Sheet, targets.Select(t => t.Number).ToList());
+                int sheetDefault = CompareSheetMemory.ResolveSheet(remembered.Sheet, targets.Select(t => t.Number).ToList(), remembered.NewSheet);
+                // 新圖紙的預設名稱與 Build 裡建圖紙時同一個算法（編號序號），對話框才能先帶入
+                var user = uiapp.Application.Username;
+                int newSeq = CompareNaming.NextSheetSeq(user,
+                    new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Select(s => s.SheetNumber));
+                var newSheetName = CompareNaming.SheetName(user, newSeq);
                 log["compare_sheets_found"] = entries.Count;
                 timer.Mark("list_sheets");
 
                 CompareSheetChoice choice;
                 var forDialog = sorted.Select(l => new LevelEntry(l.Name, RevitConvert.FtToMm(l.Elevation))).ToList();
-                using (var dlg = new CompareSheetDialog(forDialog, preselect, remembered.OffsetCm, targets, sheetDefault))
+                using (var dlg = new CompareSheetDialog(forDialog, preselect, remembered.OffsetCm, targets, sheetDefault,
+                    newSheetName, remembered.Replace, remembered.ReplaceGroup))
                 {
                     var owner = new LevelRangeBoxCommand.OwnerWindow(System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle);
                     timer.Mark("dialog_setup");
@@ -108,9 +114,9 @@ namespace BoxTo3D
 
                 var chosenNames = choice.Indices.Select(i => names[i]).ToList();
                 var target = choice.IsNewSheet ? null : entries[choice.SheetIndex];
-                // 選新增圖紙時編號還沒定，先保留上次的；建好後再記新編號
+                // 選新增圖紙就記「新增」本身，下次預設仍是新增一張；記成建好的編號會讓下次預設變成那張既有圖紙
                 CompareSheetMemory.Save(memoryPath, new CompareSheetSettings(chosenNames, choice.OffsetCm,
-                    target?.Sheet.SheetNumber ?? remembered.Sheet));
+                    target?.Sheet.SheetNumber ?? remembered.Sheet, choice.IsNewSheet, choice.IsReplace, choice.ReplaceGroupIndex));
                 double offsetMm = choice.OffsetCm * 10.0;
                 log["offset_mm"] = offsetMm;
                 log["gen_level"] = genName;
@@ -134,10 +140,7 @@ namespace BoxTo3D
                     LevelRange.Compute(elevations, i, i, RevitConvert.MmToFt(offsetMm), RevitConvert.MmToFt(UnlimitedMarginMm)),
                     names)).ToList();
 
-                var result = Build(uidoc, plan, frame, rect, plans, offsetMm, target, choice.ReplaceGroupId, log);
-                if (result == Result.Succeeded && log.TryGetValue("sheet_number", out var built) && built is string number)
-                    CompareSheetMemory.Save(memoryPath, new CompareSheetSettings(chosenNames, choice.OffsetCm, number));
-                return result;
+                return Build(uidoc, plan, frame, rect, plans, offsetMm, target, choice.ReplaceGroupId, choice.SheetName, log);
             }
             catch (Exception ex)
             {
@@ -167,7 +170,8 @@ namespace BoxTo3D
         }
 
         private static Result Build(UIDocument uidoc, ViewPlan plan, PlanFrame frame, PickRect rect,
-            List<LevelPlan> plans, double offsetMm, CompareSheetEntry target, string replaceGroupId, IDictionary<string, object> log)
+            List<LevelPlan> plans, double offsetMm, CompareSheetEntry target, string replaceGroupId, string sheetName,
+            IDictionary<string, object> log)
         {
             var doc = uidoc.Document;
             var user = uidoc.Application.Application.Username;
@@ -240,15 +244,26 @@ namespace BoxTo3D
                     sheet = target?.Sheet;
                     log["sheet_created"] = sheet == null;
                     bool markSheet = sheet == null || !target.HasSheetMark;
+                    bool renamed;
                     if (sheet == null)
                     {
                         // 不放圖框：只拿來對照的工作圖紙；編號往下編，跳過已存在的
                         var numbers = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Select(s => s.SheetNumber);
                         int seq = CompareNaming.NextSheetSeq(user, numbers);
+                        var defaultName = CompareNaming.SheetName(user, seq);
                         sheet = ViewSheet.Create(doc, ElementId.InvalidElementId);
                         sheet.SheetNumber = CompareNaming.SheetNumber(user, seq);
-                        sheet.Name = CompareNaming.SheetName(user, seq);
+                        sheet.Name = string.IsNullOrEmpty(sheetName) ? defaultName : sheetName;
+                        renamed = sheet.Name != defaultName;
                     }
+                    else
+                    {
+                        // 改名只動 Name：對照圖紙靠圖紙標記與編號認，改名不影響下次找到它
+                        renamed = !string.IsNullOrEmpty(sheetName) && sheet.Name != sheetName;
+                        if (renamed)
+                            sheet.Name = sheetName;
+                    }
+                    log["sheet_renamed"] = renamed;
                     // 認得出是外掛的圖紙；v0.4 建的那張第一次用到時補寫
                     if (markSheet)
                         GroupMark.Write(sheet, GroupMarkData.ForSheet(user, created));

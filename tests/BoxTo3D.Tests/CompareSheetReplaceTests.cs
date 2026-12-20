@@ -219,7 +219,7 @@ namespace BoxTo3D.Tests
             Assert.That(text, Does.Contain("sheet=BXT-ben-2\n"));
             Assert.That(CompareSheetMemory.Parse(text).Sheet, Is.EqualTo("BXT-ben-2"));
             var none = CompareSheetMemory.Format(new CompareSheetSettings(new[] { "L2" }, 50));
-            Assert.That(none, Does.Not.Contain("sheet="));
+            Assert.That(none, Does.Not.Match("(^|\n)sheet="));
             Assert.That(CompareSheetMemory.Parse(none).Sheet, Is.Null);
             Assert.That(CompareSheetMemory.Parse("level=L2\noffset_cm=50\n").Sheet, Is.Null, "v0.4 舊記憶檔照讀");
         }
@@ -233,6 +233,46 @@ namespace BoxTo3D.Tests
             Assert.That(CompareSheetMemory.ResolveSheet("BXT-ben-9", numbers), Is.EqualTo(0));
             Assert.That(CompareSheetMemory.ResolveSheet(null, numbers), Is.EqualTo(0));
             Assert.That(CompareSheetMemory.ResolveSheet("BXT-ben", new string[0]), Is.EqualTo(0), "只有「新增一張圖紙」");
+        }
+
+        [Test]
+        public void 記憶檔_上次選新增一張圖紙_預設回最後一項新增()
+        {
+            var numbers = new[] { "BXT-ben", "BXT-ben-2" };
+            Assert.That(CompareSheetMemory.ResolveSheet("BXT-ben", numbers, newSheet: true), Is.EqualTo(2));
+            Assert.That(CompareSheetMemory.ResolveSheet(null, new string[0], newSheet: true), Is.EqualTo(0));
+            Assert.That(CompareSheetMemory.ResolveSheet("BXT-ben-2", numbers, newSheet: false), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void 記憶檔_新增圖紙與取代某組寫出再讀回()
+        {
+            var text = CompareSheetMemory.Format(new CompareSheetSettings(new[] { "L2" }, 50, "BXT-ben", newSheet: true, replace: true, replaceGroup: 3));
+            Assert.That(text, Does.Contain("new_sheet=true\n"));
+            Assert.That(text, Does.Contain("action=replace\n"));
+            Assert.That(text, Does.Contain("replace_group=3\n"));
+            var s = CompareSheetMemory.Parse(text);
+            Assert.That((s.Sheet, s.NewSheet, s.Replace, s.ReplaceGroup), Is.EqualTo(("BXT-ben", true, true, (int?)3)));
+
+            var append = CompareSheetMemory.Format(new CompareSheetSettings(new[] { "L2" }, 50, "BXT-ben"));
+            Assert.That(append, Does.Contain("new_sheet=false\n"));
+            Assert.That(append, Does.Contain("action=append\n"));
+            Assert.That(append, Does.Not.Contain("replace_group="));
+            var a = CompareSheetMemory.Parse(append);
+            Assert.That((a.NewSheet, a.Replace, a.ReplaceGroup), Is.EqualTo((false, false, (int?)null)));
+        }
+
+        [Test]
+        public void 記憶檔_新key沒有或壞值_照舊行為()
+        {
+            var old = CompareSheetMemory.Parse("level=L2\noffset_cm=50\nsheet=BXT-ben\n");
+            Assert.That((old.NewSheet, old.Replace, old.ReplaceGroup), Is.EqualTo((false, false, (int?)null)), "舊記憶檔");
+            var bad = CompareSheetMemory.Parse("new_sheet=也許\naction=刪掉\nreplace_group=abc\n");
+            Assert.That((bad.NewSheet, bad.Replace, bad.ReplaceGroup), Is.EqualTo((false, false, (int?)null)));
+            var zero = CompareSheetMemory.Parse("action=REPLACE\nreplace_group=0\nnew_sheet=True\n");
+            Assert.That((zero.NewSheet, zero.Replace, zero.ReplaceGroup), Is.EqualTo((true, true, (int?)null)), "大小寫不分、組序號 0 略過");
+            var neg = CompareSheetMemory.Parse("replace_group=-2\n");
+            Assert.That(neg.ReplaceGroup, Is.Null);
         }
     }
 }
