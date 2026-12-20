@@ -20,3 +20,6 @@ probes/out/
 
 # Python 快取（tools\*.py）
 __pycache__/
+
+# 給同事的安裝包（tools\Build-Package.ps1 產出，上傳 Release 用）
+dist/

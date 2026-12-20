@@ -34,7 +34,8 @@ $bundle = $BundlePath
 if (-not $bundle) { $bundle = Join-Path $env:APPDATA 'Autodesk\ApplicationPlugins\BoxTo3D.bundle' }
 $isRealTarget = -not $BundlePath
 
-if (Get-Process -Name Revit -ErrorAction SilentlyContinue) {
+# 只有真的部署位置會被 Revit 鎖住；-BundlePath 指到別處（打包、驗產出）時 Revit 開著也能跑
+if ($isRealTarget -and (Get-Process -Name Revit -ErrorAction SilentlyContinue)) {
     Write-Host '偵測到 Revit 正在執行，它會鎖住 BoxTo3D.dll。請先關閉 Revit 再部署。' -ForegroundColor Red
     exit 1
 }
