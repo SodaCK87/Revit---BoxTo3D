@@ -56,7 +56,7 @@ namespace BoxTo3D
                         return r;
                     }))
                 {
-                    var owner = new LevelRangeBoxCommand.OwnerWindow(System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle);
+                    var owner = LevelRangeBoxCommand.OwnerWindow.For(uiapp);
                     timer.Mark("dialog_setup");
                     dlg.ShowDialog(owner);
                     open = dlg.OpenRequest;

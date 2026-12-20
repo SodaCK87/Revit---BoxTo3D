@@ -52,7 +52,7 @@ namespace BoxTo3D
                 var forDialog = sorted.Select(l => new LevelEntry(l.Name, RevitConvert.FtToMm(l.Elevation))).ToList();
                 using (var dlg = new LevelRangeDialog(forDialog, start, end, remembered.OffsetCm))
                 {
-                    var owner = new OwnerWindow(System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle);
+                    var owner = OwnerWindow.For(uiapp);
                     timer.Mark("before_dialog");
                     dlg.ShowDialog(owner);
                     choice = dlg.Choice;
@@ -98,6 +98,22 @@ namespace BoxTo3D
             public OwnerWindow(IntPtr handle) => Handle = handle;
 
             public IntPtr Handle { get; }
+
+            /// <summary>
+            /// 用 Revit 自己回報的主視窗，不用 Process.MainWindowHandle：後者是「第一個可見的無主視窗」，
+            /// 0.5.0 實測挑到失效的視窗，ShowDialog 擲「控制代碼無效」。兩者都失效時回 null（不設 owner 照樣能開）。
+            /// </summary>
+            public static OwnerWindow For(Autodesk.Revit.UI.UIApplication uiapp)
+            {
+                IntPtr h = IntPtr.Zero;
+                try { h = uiapp.MainWindowHandle; } catch (Exception) { }
+                if (!IsWindow(h))
+                    h = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle;
+                return IsWindow(h) ? new OwnerWindow(h) : null;
+            }
+
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            private static extern bool IsWindow(IntPtr hWnd);
         }
     }
 }

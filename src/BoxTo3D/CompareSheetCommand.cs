@@ -99,7 +99,7 @@ namespace BoxTo3D
                 using (var dlg = new CompareSheetDialog(forDialog, preselect, remembered.OffsetCm, targets, sheetDefault,
                     newSheetName, remembered.Replace, remembered.ReplaceGroup))
                 {
-                    var owner = new LevelRangeBoxCommand.OwnerWindow(System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle);
+                    var owner = LevelRangeBoxCommand.OwnerWindow.For(uiapp);
                     timer.Mark("dialog_setup");
                     timer.Total("before_dialog");
                     dlg.ShowDialog(owner);
