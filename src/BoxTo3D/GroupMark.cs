@@ -14,7 +14,6 @@ namespace BoxTo3D
     {
         public static readonly Guid SchemaGuid = new Guid("686f4516-6ef8-4676-81ab-cfcfe00afd37");
         public const string SchemaName = "BoxTo3D_CompareGroup_v1";
-        public const string VendorId = "BX3";
 
         /// <summary>要在交易裡呼叫（第一次會建立 schema）。</summary>
         public static Schema GetOrCreateSchema()
@@ -26,7 +25,7 @@ namespace BoxTo3D
             b.SetSchemaName(SchemaName);
             b.SetReadAccessLevel(AccessLevel.Public);
             b.SetWriteAccessLevel(AccessLevel.Public);
-            b.SetVendorId(VendorId);
+            // 不設 VendorId：讀寫都是 Public 時用不到，而 Revit 2025.5 拒收 "BX3"（ArgumentException，見 BX3-001）
             b.SetDocumentation("BoxTo3D 對照圖紙的組別標記（一次拖框＝一組）。");
             foreach (var name in GroupMarkData.FieldNames)
                 b.AddSimpleField(name, typeof(string));
