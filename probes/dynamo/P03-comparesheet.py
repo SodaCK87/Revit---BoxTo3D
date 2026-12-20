@@ -32,6 +32,7 @@ SHEET_TOL_MM = 0.5
 UNLIMITED_MARGIN_MM = 10000.0
 KEEP_RUNS = 30
 VIEW_SCALE = 100
+CROP_MARGIN_MM = 300.0
 # 對照 3D 要隱藏的類別（模型裡沒有這個類別的略過）
 HIDDEN_BICS = ['OST_Levels', 'OST_Grids', 'OST_VolumeOfInterest', 'OST_CLines', 'OST_SectionBox']
 
@@ -119,6 +120,22 @@ def hidden_check(doc, v):
         if not v.GetCategoryHidden(cat.Id):
             missing.append(name)
     return missing
+
+
+def crop_check(v, pts):
+    # 裁剪框要開、要包住剖面框八個角的投影，而且不比投影大超過兩邊的留白（BXT-005）
+    crop = v.CropBox
+    ct = crop.Transform
+    o = [mm(ct.Origin.X), mm(ct.Origin.Y), mm(ct.Origin.Z)]
+    rx, ry = vec(ct.BasisX), vec(ct.BasisY)
+    xs = [dot([p[0] - o[0], p[1] - o[1], p[2] - o[2]], rx) for p in pts]
+    ys = [dot([p[0] - o[0], p[1] - o[1], p[2] - o[2]], ry) for p in pts]
+    c = [mm(crop.Min.X), mm(crop.Min.Y), mm(crop.Max.X), mm(crop.Max.Y)]
+    contains = min(xs) >= c[0] - TOL_MM and max(xs) <= c[2] + TOL_MM and min(ys) >= c[1] - TOL_MM and max(ys) <= c[3] + TOL_MM
+    tight = (c[2] - c[0]) <= (max(xs) - min(xs)) + 2 * CROP_MARGIN_MM + TOL_MM and \
+        (c[3] - c[1]) <= (max(ys) - min(ys)) + 2 * CROP_MARGIN_MM + TOL_MM
+    return {'crop_active': bool(v.CropBoxActive), 'crop_visible': bool(v.CropBoxVisible),
+            'crop_mm': [round(x, 1) for x in c], 'crop_contains': contains, 'crop_tight': tight}
 
 
 def overlaps(a, b):
@@ -213,7 +230,10 @@ try:
             act_z = [min(p[2] for p in pts), max(p[2] for p in pts)]
             exp = expected.get(m['level'])
             not_hidden = hidden_check(doc, v)
+            cc = crop_check(v, pts)
             actual.append({
+                'crop': cc,
+                'crop_ok': cc['crop_active'] and cc['crop_contains'] and cc['crop_tight'],
                 'template_invalid': v.ViewTemplateId.Equals(ElementId.InvalidElementId),
                 'scale': v.Scale,
                 'not_hidden': not_hidden,
@@ -235,6 +255,7 @@ try:
         checks['no_view_template'] = len(actual) > 0 and all(x['template_invalid'] for x in actual)
         checks['scale_100'] = len(actual) > 0 and all(x['scale'] == VIEW_SCALE for x in actual)
         checks['categories_hidden'] = len(actual) > 0 and all(not x['not_hidden'] for x in actual)
+        checks['crop_fits_section_box'] = len(actual) > 0 and all(x['crop_ok'] for x in actual)
 
         # 4. 圖紙：BXT-使用者（第 2 張起 -2、-3…）且帶圖紙標記，每張都有視埠、同組同一列且依高程由左到右、
         #    所有視埠互不重疊、組標題在
@@ -351,7 +372,7 @@ try:
 
         keys = ['levels_found', 'top_level_matches', 'schema_found', 'view_count_matches', 'views_match_levels',
                 'marks_consistent', 'uv_matches', 'uv_identical', 'z_matches', 'basis_z_up', 'box_aligned_with_plan',
-                'section_box_active', 'no_view_template', 'scale_100', 'categories_hidden',
+                'section_box_active', 'no_view_template', 'scale_100', 'categories_hidden', 'crop_fits_section_box',
                 'sheet_found', 'sheet_marked', 'all_on_sheet', 'same_row', 'left_to_right_by_elevation',
                 'no_overlap', 'title_found']
         if replace:

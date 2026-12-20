@@ -38,8 +38,9 @@ class XYZ:
 
 
 class Transform:
-    def __init__(self, bx, by, bz):
+    def __init__(self, bx, by, bz, origin=(0, 0, 0)):
         self.BasisX, self.BasisY, self.BasisZ = XYZ(*bx), XYZ(*by), XYZ(*bz)
+        self.Origin = XYZ(*origin)
 
     def OfPoint(self, p):
         b = (self.BasisX, self.BasisY, self.BasisZ)
@@ -114,6 +115,25 @@ CAT_IDS = dict((n, EId()) for n in HIDDEN)
 INVALID = EId(-1)
 
 
+ISO_T = Transform((1 / math.sqrt(2), 1 / math.sqrt(2), 0), (-1 / math.sqrt(6), 1 / math.sqrt(6), 2 / math.sqrt(6)),
+                  (-1 / math.sqrt(3), 1 / math.sqrt(3), -1 / math.sqrt(3)), origin=(3.0, -2.0, 1.0))
+
+
+def fit_crop(bb, margin_mm):
+    # 外掛 SectionCrop.Fit 的對照實作：剖面框八個角投影到等角裁剪框座標再留邊（單位英尺）
+    t, o = ISO_T, ISO_T.Origin
+    xs, ys = [], []
+    for x in (bb.Min.X, bb.Max.X):
+        for y in (bb.Min.Y, bb.Max.Y):
+            for z in (bb.Min.Z, bb.Max.Z):
+                p = bb.Transform.OfPoint(XYZ(x, y, z))
+                d = (p.X - o.X, p.Y - o.Y, p.Z - o.Z)
+                xs.append(d[0] * t.BasisX.X + d[1] * t.BasisX.Y + d[2] * t.BasisX.Z)
+                ys.append(d[0] * t.BasisY.X + d[1] * t.BasisY.Y + d[2] * t.BasisY.Z)
+    m = margin_mm / FT
+    return BB((min(xs) - m, min(ys) - m, -10), (max(xs) + m, max(ys) + m, 10), ISO_T)
+
+
 class View3D(Elem):
     IsTemplate = False
     IsSectionBoxActive = True
@@ -124,6 +144,9 @@ class View3D(Elem):
         self.ViewTemplateId = INVALID
         self.Scale = 100
         self.hidden = set(HIDDEN)
+        self.CropBoxActive = True
+        self.CropBoxVisible = False
+        self.CropBox = fit_crop(bb, 300.0)
 
     def GetSectionBox(self): return self._bb
 
@@ -428,6 +451,24 @@ def scale_wrong(w):
     w['views'][('g-2', 'L3')].Scale = 50
 
 
+def crop_inactive(w):
+    w['views'][('g-2', 'L3')].CropBoxActive = False
+
+
+def crop_too_big(w):
+    # 沒有貼著剖面框：下緣多出 5 m（0.4.2 實測的高低不齊就是這種）
+    v = w['views'][('g-2', 'L3')]
+    c = v.CropBox
+    v.CropBox = BB((c.Min.X, c.Min.Y - 5000 / FT, c.Min.Z), (c.Max.X, c.Max.Y, c.Max.Z), c.Transform)
+
+
+def crop_misses_box(w):
+    # 裁剪框是別層的：大小一樣但沒包住這一層的剖面框
+    v = w['views'][('g-2', 'L3')]
+    c = v.CropBox
+    v.CropBox = BB((c.Min.X, c.Min.Y - 3000 / FT, c.Min.Z), (c.Max.X, c.Max.Y - 3000 / FT, c.Max.Z), c.Transform)
+
+
 def sheet_unmarked(w):
     w['sheet'].mark = None
 
@@ -480,6 +521,9 @@ CASES = [
     ('對照_3D還套著樣板', dict(mutate=template_kept), False),
     ('對照_比例不是100', dict(mutate=scale_wrong), False),
     ('對照_圖紙沒有圖紙標記', dict(mutate=sheet_unmarked), False),
+    ('對照_裁剪沒開', dict(mutate=crop_inactive), False),
+    ('對照_裁剪框比剖面框大', dict(mutate=crop_too_big), False),
+    ('對照_裁剪框沒包住剖面框', dict(mutate=crop_misses_box), False),
     ('正確_取代_新組較高下面往下', replaced_kw(120), True),
     ('正確_取代_新組較矮下面往上', replaced_kw(40), True),
     ('正確_取代_一樣高', replaced_kw(80), True),

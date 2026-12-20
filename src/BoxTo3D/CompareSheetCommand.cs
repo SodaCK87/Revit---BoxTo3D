@@ -21,6 +21,7 @@ namespace BoxTo3D
         // 與另外兩個指令「無限制」的替代值一致
         private const double UnlimitedMarginMm = 10000;
         private const int ViewScale = 100;
+        private const double CropMarginMm = 300;
 
         // 對照 3D 只看框到的構件：基準與範圍框會撐大視埠，框到的內容就縮得很小（v0.4 實測視埠約 1060×951 mm）
         private static readonly BuiltInCategory[] HiddenCategories =
@@ -296,6 +297,7 @@ namespace BoxTo3D
                         var hidden = HideCategories(view);
                         view.IsSectionBoxActive = true;
                         view.SetSectionBox(SectionBoxFlow.MakeSectionBox(frame, rect, lp.Range));
+                        bool cropSet = TryFitCrop(view, frame, rect, lp.Range, out var cropMm, out var cropError);
                         GroupMark.Write(view, mark.WithRole(GroupMarkData.RoleView, lp.Name));
                         views.Add(view);
                         levelLogs.Add(new Dictionary<string, object>
@@ -313,6 +315,9 @@ namespace BoxTo3D
                             ["template_name"] = appliedTemplate,
                             ["template_removed"] = templateRemoved,
                             ["hidden_categories"] = hidden,
+                            ["crop_set"] = cropSet,
+                            ["crop_mm"] = cropMm,
+                            ["crop_error"] = cropError,
                         });
                     }
                     timer.Mark("create_views");
@@ -455,6 +460,39 @@ namespace BoxTo3D
                 return false;
             }
             return view.Scale == scale;
+        }
+
+        /// <summary>
+        /// 裁剪框貼著剖面框的投影、外加一段邊，並開啟裁剪、不顯示裁剪框。
+        /// 不開裁剪時視埠範圍被剖面框外的東西撐開，撐多少跟樓層高程有關，同一列高低不齊（0.4.2 實測，BXT-005）。
+        /// 設不上時照舊放，不中止整組。
+        /// </summary>
+        private static bool TryFitCrop(View3D view, PlanFrame frame, PickRect rect, HeightRange z, out string cropMm, out string error)
+        {
+            cropMm = null;
+            error = null;
+            try
+            {
+                var crop = view.CropBox;
+                var t = crop.Transform;
+                var fit = SectionCrop.Fit(frame, rect, z, t.Origin.ToVec(), t.BasisX.ToVec(), t.BasisY.ToVec(),
+                    RevitConvert.MmToFt(CropMarginMm));
+                view.CropBox = new BoundingBoxXYZ
+                {
+                    Transform = t,
+                    Min = new XYZ(fit.MinX, fit.MinY, crop.Min.Z),
+                    Max = new XYZ(fit.MaxX, fit.MaxY, crop.Max.Z),
+                };
+                view.CropBoxActive = true;
+                view.CropBoxVisible = false;
+                cropMm = $"{Math.Round(RevitConvert.FtToMm(fit.Width), 1)} x {Math.Round(RevitConvert.FtToMm(fit.Height), 1)}";
+                return view.CropBoxActive;
+            }
+            catch (Exception ex)
+            {
+                error = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
         }
 
         private static ElementId TextNoteTypeId(Document doc)
