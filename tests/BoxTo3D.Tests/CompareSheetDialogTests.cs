@@ -1,0 +1,176 @@
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using BoxTo3D.Core;
+using BoxTo3D.Ui;
+using NUnit.Framework;
+
+namespace BoxTo3D.Tests
+{
+    /// <summary>只建立實例、不顯示：預選、至少一層、確定與取消、多選模式、版面、截字、技術字。</summary>
+    [Apartment(System.Threading.ApartmentState.STA)]
+    public class CompareSheetDialogTests
+    {
+        private static readonly List<LevelEntry> Levels = new List<LevelEntry>
+        {
+            new LevelEntry("P", -5156.2),
+            new LevelEntry("L2", 2463.8),
+            new LevelEntry("L3", 5740.4),
+            new LevelEntry("L4", 9804.4),
+            new LevelEntry("R2 屋突層很長的樓層名稱", 17932.4),
+        };
+
+        [Test]
+        public void 預選與外擴帶入_清單顯示名稱與公尺()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 3, 1 }, 75);
+            Assert.That(d.SelectedIndices, Is.EqualTo(new[] { 1, 3 }));
+            Assert.That(d.OffsetInput.Value, Is.EqualTo(75m));
+            Assert.That(d.LevelList.Items[0], Is.EqualTo("P（-5.16 m）"));
+            Assert.That(d.LevelList.Items.Count, Is.EqualTo(5));
+            Assert.That(d.OkButton.Enabled, Is.True);
+            Assert.That(d.HintLabel.Text, Is.Empty);
+        }
+
+        [Test]
+        public void 清單是Ctrl與Shift加減選的多選模式()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50);
+            Assert.That(d.LevelList.SelectionMode, Is.EqualTo(SelectionMode.MultiExtended));
+        }
+
+        [Test]
+        public void 超出範圍的預選略過_外擴壞值用預設()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { -1, 2, 99 }, -10);
+            Assert.That(d.SelectedIndices, Is.EqualTo(new[] { 2 }));
+            Assert.That(d.OffsetInput.Value, Is.EqualTo((decimal)LevelRangeSettings.DefaultOffsetCm));
+        }
+
+        [Test]
+        public void 一層都沒選_確定鈕停用並提示_按確定沒有結果()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50);
+            d.LevelList.ClearSelected();
+            Assert.That(d.OkButton.Enabled, Is.False);
+            Assert.That(d.HintLabel.Text, Is.EqualTo(CompareSheetDialog.NoLevelMessage));
+            Assert.That(d.OkButton.BackColor, Is.Not.EqualTo(Palette.Accent), "停用要換底色，不用 opacity");
+            d.Accept();
+            Assert.That(d.Choice, Is.Null);
+            Assert.That(d.DialogResult, Is.EqualTo(DialogResult.None));
+
+            d.LevelList.SetSelected(4, true);
+            Assert.That(d.OkButton.Enabled, Is.True);
+            Assert.That(d.HintLabel.Text, Is.Empty);
+        }
+
+        [Test]
+        public void 沒有預選_一開就停用()
+        {
+            using var d = new CompareSheetDialog(Levels, new int[0], 50);
+            Assert.That(d.OkButton.Enabled, Is.False);
+        }
+
+        [Test]
+        public void 按確定_回傳由低到高的索引與外擴()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 4 }, 50);
+            d.LevelList.SetSelected(0, true);
+            d.LevelList.SetSelected(2, true);
+            d.LevelList.SetSelected(4, false);
+            d.OffsetInput.Value = 120;
+            d.Accept();
+            Assert.That(d.DialogResult, Is.EqualTo(DialogResult.OK));
+            Assert.That(d.Choice.Indices, Is.EqualTo(new[] { 0, 2 }));
+            Assert.That(d.Choice.OffsetCm, Is.EqualTo(120.0));
+        }
+
+        [Test]
+        public void 按取消_沒有結果()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50);
+            d.Cancel();
+            Assert.That(d.DialogResult, Is.EqualTo(DialogResult.Cancel));
+            Assert.That(d.Choice, Is.Null);
+            Assert.That(d.CancelButton, Is.SameAs(d.CloseButton));
+            Assert.That(d.AcceptButton, Is.SameAs(d.OkButton));
+        }
+
+        [Test]
+        public void 確定鈕是識別青底白字_清單自繪選取列()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50);
+            Assert.That(d.OkButton.BackColor.ToArgb(), Is.EqualTo(ColorTranslator.FromHtml("#008080").ToArgb()));
+            Assert.That(d.OkButton.ForeColor.ToArgb(), Is.EqualTo(Color.White.ToArgb()));
+            Assert.That(d.OkButton.FlatStyle, Is.EqualTo(FlatStyle.Flat));
+            Assert.That(d.LevelList.DrawMode, Is.EqualTo(DrawMode.OwnerDrawFixed), "系統預設選取色不是識別色");
+        }
+
+        [Test]
+        public void 控制項都在ClientSize內且互不重疊([Values(false, true)] bool invalidState)
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50);
+            if (invalidState)
+                d.LevelList.ClearSelected();
+            var client = new Rectangle(Point.Empty, d.ClientSize);
+            var controls = d.Controls.Cast<Control>().ToList();
+            Assert.That(controls.Count, Is.EqualTo(10));
+            foreach (var c in controls)
+                Assert.That(client.Contains(c.Bounds), Is.True, $"{c.GetType().Name}「{c.Text}」{c.Bounds} 超出 {d.ClientSize}");
+            for (int i = 0; i < controls.Count; i++)
+                for (int j = i + 1; j < controls.Count; j++)
+                    Assert.That(controls[i].Bounds.IntersectsWith(controls[j].Bounds), Is.False,
+                        $"「{controls[i].Text}」{controls[i].Bounds} 與「{controls[j].Text}」{controls[j].Bounds} 重疊");
+        }
+
+        [Test]
+        public void 標籤與按鈕的字不被截()
+        {
+            using var d = new CompareSheetDialog(Levels, new int[0], 50);
+            var labels = new[] { d.DescriptionLabel, d.HelpLabel, d.LevelsLabel, d.OffsetLabel, d.UnitLabel, d.HintLabel };
+            foreach (var l in labels)
+            {
+                var need = TextRenderer.MeasureText(l.Text, l.Font);
+                Assert.That(l.Width, Is.GreaterThanOrEqualTo(need.Width), $"「{l.Text}」寬 {l.Width} < {need.Width}");
+                Assert.That(l.Height, Is.GreaterThanOrEqualTo(need.Height), $"「{l.Text}」高 {l.Height} < {need.Height}");
+            }
+            foreach (var b in new[] { d.OkButton, d.CloseButton })
+            {
+                var need = TextRenderer.MeasureText(b.Text, b.Font);
+                Assert.That(b.Width, Is.GreaterThan(need.Width + 8));
+                Assert.That(b.Height, Is.GreaterThan(need.Height));
+            }
+        }
+
+        [Test]
+        public void 清單的字不被截_列高夠高_至少看得到五列()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50);
+            var list = d.LevelList;
+            int widest = list.Items.Cast<string>().Max(s => TextRenderer.MeasureText(s, list.Font).Width);
+            Assert.That(list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4, Is.GreaterThanOrEqualTo(widest));
+            Assert.That(list.ItemHeight, Is.GreaterThanOrEqualTo(TextRenderer.MeasureText("樓", list.Font).Height));
+            Assert.That(list.Height / list.ItemHeight, Is.GreaterThanOrEqualTo(5));
+        }
+
+        [Test]
+        public void 很多樓層時清單限高_不撐爆對話框()
+        {
+            var many = Enumerable.Range(0, 40).Select(i => new LevelEntry("L" + i, i * 3000.0)).ToList();
+            using var d = new CompareSheetDialog(many, new[] { 0 }, 50);
+            Assert.That(d.LevelList.Height / d.LevelList.ItemHeight, Is.LessThanOrEqualTo(12));
+        }
+
+        [Test]
+        public void 畫面不出現技術字()
+        {
+            using var d = new CompareSheetDialog(Levels, new int[0], 50);
+            var texts = d.Controls.Cast<Control>().Select(c => c.Text).Concat(new[] { d.Text })
+                .Concat(d.LevelList.Items.Cast<string>());
+            foreach (var t in texts)
+                foreach (var bad in new[] { "Elevation", "mm", "ProjectElevation", "Level", "View3D", "Viewport", "MultiExtended" })
+                    Assert.That(t, Does.Not.Contain(bad));
+        }
+    }
+}

@@ -1,0 +1,70 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace BoxTo3D.Core
+{
+    /// <summary>對照圖紙的視圖名稱、圖紙編號與組標題。</summary>
+    public static class CompareNaming
+    {
+        public const string SheetPrefix = "BX3";
+        public const string SheetNamePrefix = "框選對照";
+
+        /// <summary>「框選3D - 使用者 - 組序號 - 樓層」，各段先清掉 Revit 不接受的字元。</summary>
+        public static string ViewName(string userName, int groupIndex, string levelName)
+        {
+            var user = ViewNaming.Clean(userName);
+            var parts = new List<string> { ViewNaming.Prefix };
+            if (user.Length > 0)
+                parts.Add(user);
+            parts.Add(groupIndex.ToString(CultureInfo.InvariantCulture));
+            var level = ViewNaming.Clean(levelName);
+            parts.Add(level.Length > 0 ? level : "_");
+            return string.Join(" - ", parts);
+        }
+
+        /// <summary>
+        /// 名稱已被佔用就依序加「 (2)」「 (3)」…；比對不分大小寫，寧可多避開一個也不撞名讓整組回滾。
+        /// 回傳的名稱會加進 taken，同一組連續呼叫不會彼此撞名。
+        /// </summary>
+        public static string Unique(string name, ISet<string> taken)
+        {
+            if (taken == null)
+                throw new ArgumentNullException(nameof(taken));
+            var candidate = name;
+            for (int n = 2; Contains(taken, candidate); n++)
+                candidate = name + " (" + n.ToString(CultureInfo.InvariantCulture) + ")";
+            taken.Add(candidate);
+            return candidate;
+        }
+
+        public static string SheetNumber(string userName)
+        {
+            var user = ViewNaming.Clean(userName);
+            return user.Length == 0 ? SheetPrefix : SheetPrefix + "-" + user;
+        }
+
+        public static string SheetName(string userName)
+        {
+            var user = ViewNaming.Clean(userName);
+            return user.Length == 0 ? SheetNamePrefix : SheetNamePrefix + " - " + user;
+        }
+
+        /// <summary>例：「第 3 組　12/20 14:05　B1、1F、2F」，樓層由低到高。</summary>
+        public static string GroupTitle(int groupIndex, DateTime time, IEnumerable<string> levelNames) =>
+            "第 " + groupIndex.ToString(CultureInfo.InvariantCulture) + " 組　"
+            + time.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) + "　"
+            + string.Join("、", levelNames ?? Enumerable.Empty<string>());
+
+        /// <summary>這個人已有的組序號取最大值＋1；沒有就從 1 開始。刪掉中間的組不回收號碼。</summary>
+        public static int NextGroupIndex(IEnumerable<int> existing)
+        {
+            var list = (existing ?? Enumerable.Empty<int>()).ToList();
+            return list.Count == 0 ? 1 : Math.Max(1, list.Max() + 1);
+        }
+
+        private static bool Contains(ISet<string> taken, string s) =>
+            taken.Contains(s) || taken.Any(t => string.Equals(t, s, StringComparison.OrdinalIgnoreCase));
+    }
+}

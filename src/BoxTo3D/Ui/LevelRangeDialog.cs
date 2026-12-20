@@ -30,17 +30,17 @@ namespace BoxTo3D.Ui
     /// </summary>
     public sealed class LevelRangeDialog : Form
     {
-        // 識別色（identity-color 淺色組）
-        internal static readonly Color Accent = ColorTranslator.FromHtml("#008080");
-        internal static readonly Color OnAccent = ColorTranslator.FromHtml("#ffffff");
-        internal static readonly Color DisabledBack = ColorTranslator.FromHtml("#dde4e7");
-        internal static readonly Color DisabledText = ColorTranslator.FromHtml("#4e5c64");
-        internal static readonly Color Panel2 = ColorTranslator.FromHtml("#f2f5f6");
-        internal static readonly Color PanelWhite = ColorTranslator.FromHtml("#ffffff");
-        internal static readonly Color Text1 = ColorTranslator.FromHtml("#1a1d23");
-        internal static readonly Color Dim = ColorTranslator.FromHtml("#4e5c64");
-        internal static readonly Color Line2 = ColorTranslator.FromHtml("#bccad2");
-        internal static readonly Color Warn = ColorTranslator.FromHtml("#8a5d00");
+        // 識別色（identity-color 淺色組），值放 Palette 與對照圖紙對話框共用
+        internal static readonly Color Accent = Palette.Accent;
+        internal static readonly Color OnAccent = Palette.OnAccent;
+        internal static readonly Color DisabledBack = Palette.DisabledBack;
+        internal static readonly Color DisabledText = Palette.DisabledText;
+        internal static readonly Color Panel2 = Palette.Panel2;
+        internal static readonly Color PanelWhite = Palette.PanelWhite;
+        internal static readonly Color Text1 = Palette.Text1;
+        internal static readonly Color Dim = Palette.Dim;
+        internal static readonly Color Line2 = Palette.Line2;
+        internal static readonly Color Warn = Palette.Warn;
 
         internal const string EndBelowStartMessage = "結束樓層不可低於起始樓層，請重新選擇。";
 

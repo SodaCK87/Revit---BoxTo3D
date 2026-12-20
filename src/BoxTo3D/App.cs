@@ -33,6 +33,18 @@ namespace BoxTo3D
                 AvailabilityClassName = typeof(PlanViewAvailability).FullName,
             };
             panel.AddItem(levelRange);
+
+            var compareSheet = new PushButtonData(
+                "BoxTo3D.CompareSheet",
+                "框選3D\n對照圖紙",
+                path,
+                typeof(CompareSheetCommand).FullName)
+            {
+                ToolTip = "先選要對照的樓層與外擴距離，再在平面視圖拖一個矩形；每層建一張 3D 視圖，排到你的對照圖紙上。",
+                LongDescription = "樓層可按住 Ctrl 加選、Shift 連續選。每層高度從該層到上一層，上下各再外擴。每次拖框在圖紙上往下加一列，不取代之前的。",
+                AvailabilityClassName = typeof(PlanViewAvailability).FullName,
+            };
+            panel.AddItem(compareSheet);
             return Result.Succeeded;
         }
 

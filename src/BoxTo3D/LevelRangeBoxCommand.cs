@@ -90,7 +90,7 @@ namespace BoxTo3D
         }
 
         /// <summary>把 Revit 主視窗包成 WinForms 的 owner，對話框才不會被壓到 Revit 後面。</summary>
-        private sealed class OwnerWindow : System.Windows.Forms.IWin32Window
+        internal sealed class OwnerWindow : System.Windows.Forms.IWin32Window
         {
             public OwnerWindow(IntPtr handle) => Handle = handle;
 

@@ -9,7 +9,7 @@ using BoxTo3D.Core;
 namespace BoxTo3D
 {
     /// <summary>
-    /// 兩個指令共用的流程：檢查平面 → 拖框 → 算 XY → 開交易設剖面框 → 切換縮放。
+    /// 指令共用的流程：檢查平面 → 拖框 → 算 XY → 開交易設剖面框 → 切換縮放。
     /// Z 範圍由各指令提供；紀錄的欄位與順序與 v0.1 相同，P02 探針照舊讀得懂。
     /// </summary>
     internal static class SectionBoxFlow
@@ -53,42 +53,15 @@ namespace BoxTo3D
             var uidoc = uiapp.ActiveUIDocument;
             var doc = uidoc.Document;
 
-            PickedBox picked;
-            try
-            {
-                picked = uidoc.Selection.PickBox(PickBoxStyle.Enclosing, "拖一個矩形，決定 3D 剖面框的平面範圍（Esc 取消）");
-            }
-            catch (Autodesk.Revit.Exceptions.OperationCanceledException)
-            {
-                log["result"] = "cancelled";
+            if (!TryPick(uidoc, plan, "拖一個矩形，決定 3D 剖面框的平面範圍（Esc 取消）", log, out var frame, out var rect))
                 return Result.Cancelled;
-            }
-            log["picked_min_mm"] = MmText(picked.Min);
-            log["picked_max_mm"] = MmText(picked.Max);
-
-            var frame = PlanFrame.FromView(plan.RightDirection.ToVec(), plan.UpDirection.ToVec());
-            log["frame_flipped"] = frame.Flipped;
-            var a = picked.Min.ToVec();
-            var b = picked.Max.ToVec();
-            var rect = PickRect.Normalize(frame.U(a), frame.V(a), frame.U(b), frame.V(b), RevitConvert.MmToFt(MinPickSizeMm));
-            if (rect == null)
-            {
-                TaskDialog.Show(Title, "沒有拖出矩形：請按住滑鼠左鍵拖一個框再放開。");
-                log["result"] = "box_too_small";
-                return Result.Cancelled;
-            }
 
             var z = zProvider(log);
             log["z_min_mm"] = RevitConvert.Mm(z.ZMin);
             log["z_max_mm"] = RevitConvert.Mm(z.ZMax);
             log["unlimited_fallback"] = z.UsedUnlimitedFallback;
 
-            var box = new BoundingBoxXYZ
-            {
-                Transform = MakeTransform(frame),
-                Min = new XYZ(rect.UMin, rect.VMin, z.ZMin),
-                Max = new XYZ(rect.UMax, rect.VMax, z.ZMax),
-            };
+            var box = MakeSectionBox(frame, rect, z);
 
             var name = ViewNaming.For(uiapp.Application.Username);
             log["view3d"] = name;
@@ -118,6 +91,50 @@ namespace BoxTo3D
             log["result"] = "ok";
             return Result.Succeeded;
         }
+
+        /// <summary>
+        /// 拖框並換成平面方向上的矩形。取消或只點一下時提示、在紀錄寫 result 並回 false（呼叫端回 Cancelled）。
+        /// 紀錄依序寫 picked_min_mm、picked_max_mm、frame_flipped，與 v0.1 相同。
+        /// </summary>
+        public static bool TryPick(UIDocument uidoc, ViewPlan plan, string prompt, IDictionary<string, object> log,
+            out PlanFrame frame, out PickRect rect)
+        {
+            frame = null;
+            rect = null;
+            PickedBox picked;
+            try
+            {
+                picked = uidoc.Selection.PickBox(PickBoxStyle.Enclosing, prompt);
+            }
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            {
+                log["result"] = "cancelled";
+                return false;
+            }
+            log["picked_min_mm"] = MmText(picked.Min);
+            log["picked_max_mm"] = MmText(picked.Max);
+
+            frame = PlanFrame.FromView(plan.RightDirection.ToVec(), plan.UpDirection.ToVec());
+            log["frame_flipped"] = frame.Flipped;
+            var a = picked.Min.ToVec();
+            var b = picked.Max.ToVec();
+            rect = PickRect.Normalize(frame.U(a), frame.V(a), frame.U(b), frame.V(b), RevitConvert.MmToFt(MinPickSizeMm));
+            if (rect == null)
+            {
+                TaskDialog.Show(Title, "沒有拖出矩形：請按住滑鼠左鍵拖一個框再放開。");
+                log["result"] = "box_too_small";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>剖面框：XY＝拖框（平面方向的本地座標），Z＝世界高程。</summary>
+        public static BoundingBoxXYZ MakeSectionBox(PlanFrame frame, PickRect rect, HeightRange z) => new BoundingBoxXYZ
+        {
+            Transform = MakeTransform(frame),
+            Min = new XYZ(rect.UMin, rect.VMin, z.ZMin),
+            Max = new XYZ(rect.UMax, rect.VMax, z.ZMax),
+        };
 
         private static Transform MakeTransform(PlanFrame frame)
         {
