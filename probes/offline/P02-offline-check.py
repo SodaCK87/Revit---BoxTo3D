@@ -98,7 +98,9 @@ def install(doc):
 
 
 def scenario(name, *, angle=0.0, vt=1, flip_view=False, top=None, depth=None, last_result='ok',
-             box_z_shift=0.0, box_world_aligned=False, picked=((-30000, 12000), (-27000, 9000))):
+             box_z_shift=0.0, box_world_aligned=False, picked=((-30000, 12000), (-27000, 9000)), level=None):
+    # level：樓層區間模式，dict(start=, end=, offset_mm=)，可加 box_top_level（故意用錯的上緣樓層）、
+    # lr_top_level（紀錄寫錯的上一層名稱）、lr_z（紀錄寫錯的 z_min_mm／z_max_mm，探針不該讀它）
     L = {n: Level(n, e) for n, e in [('L2', 2463.8), ('L3', 5740.4), ('L4', 9804.4), ('R2', 17932.4), ('P', -5156.2)]}
     a = math.radians(angle)
     right = (math.cos(a), math.sin(a), 0.0)
@@ -123,6 +125,17 @@ def scenario(name, *, angle=0.0, vt=1, flip_view=False, top=None, depth=None, la
     z = (2463.8 + box_z_shift, 8280.4)
     if top is not None and top[0].v == -2:
         z = (z[0], 17932.4 + 10000)
+    top_name = None
+    if level is not None:
+        elev = {n: l.ProjectElevation * FT for n, l in L.items()}
+        off = level['offset_mm']
+        above = sorted((e, n) for n, e in elev.items() if e > elev[level['end']] + 0.5)
+        top_name = above[0][1] if above else None
+        if 'box_top_level' in level:
+            zmax = elev[level['box_top_level']] + off
+        else:
+            zmax = above[0][0] + off if above else max(elev.values()) + 10000
+        z = (elev[level['start']] - off + box_z_shift, zmax)
     t = Transform(fx, up, (0, 0, 1)) if not box_world_aligned else Transform((1, 0, 0), (0, 1, 0), (0, 0, 1))
     box = BB((us[0] / FT, vs[0] / FT, z[0] / FT), (us[1] / FT, vs[1] / FT, z[1] / FT), t)
     doc = Doc(list(L.values()) + [plan, View3D('框選3D - x', box)])
@@ -131,6 +144,10 @@ def scenario(name, *, angle=0.0, vt=1, flip_view=False, top=None, depth=None, la
     lr = {'time': name, 'result': last_result, 'plan': 'L3', 'plan_type': 'FloorPlan' if vt == 1 else 'CeilingPlan',
           'picked_min_mm': '(%s, %s, 5740.4)' % picked[0], 'picked_max_mm': '(%s, %s, 5740.4)' % picked[1],
           'view3d': '框選3D - x'}
+    if level is not None:
+        lr.update({'mode': 'level_range', 'start_level': level['start'], 'end_level': level['end'],
+                   'top_level': level.get('lr_top_level', top_name), 'offset_mm': level['offset_mm'],
+                   'z_min_mm': level.get('lr_z', z)[0], 'z_max_mm': level.get('lr_z', z)[1]})
     with open(os.path.join(WORK, 'BoxTo3D', 'last-run.json'), 'w', encoding='utf-8') as f:
         json.dump(lr, f, ensure_ascii=False)
     return doc
@@ -152,6 +169,13 @@ CASES = [
     ('對照_Z下緣錯', dict(box_z_shift=3276.6), False),
     ('對照_旋轉平面但框沒跟著轉', dict(angle=30, box_world_aligned=True), False),
     ('對照_拖框點在裁剪框外', dict(picked=((-90000, 12000), (-27000, 9000))), False),
+    ('正確_樓層區間L2到L3', dict(level=dict(start='L2', end='L3', offset_mm=500.0)), True),
+    ('正確_樓層區間_天花板平面旋轉', dict(vt=2, angle=30, level=dict(start='L2', end='L3', offset_mm=500.0)), True),
+    ('正確_樓層區間_迄最高層用替代值', dict(level=dict(start='L3', end='R2', offset_mm=500.0)), True),
+    ('正確_樓層區間_紀錄的z寫錯也不影響', dict(level=dict(start='L2', end='L3', offset_mm=500.0, lr_z=(0.0, 1.0))), True),
+    ('對照_樓層區間_上緣用了結束樓層', dict(level=dict(start='L2', end='L3', offset_mm=500.0, box_top_level='L3')), False),
+    ('對照_樓層區間_下緣沒扣外擴', dict(box_z_shift=500.0, level=dict(start='L2', end='L3', offset_mm=500.0)), False),
+    ('對照_樓層區間_紀錄的上一層名稱錯', dict(level=dict(start='L2', end='L3', offset_mm=500.0, lr_top_level='R2')), False),
 ]
 bad = 0
 for name, kw, want in CASES:
@@ -172,6 +196,22 @@ e = run(scenario('頂部無限制', top=(EId(-2), 0.0)))
 ok = e['checks'].get('all_pass') is True and e['view_range']['top']['kind'] == 'Unlimited'
 bad += not ok
 print('OK ' if ok else 'BAD', '頂部無限制', e['expected']['z_mm'], e['actual']['z_mm'])
+
+# 紀錄裡的樓層名稱在模型找不到：不能擲例外中斷，要記成 levels_found=False 且整體不過
+doc = scenario('樓層名稱找不到', level=dict(start='L2', end='L3', offset_mm=500.0))
+lr_path = os.path.join(WORK, 'BoxTo3D', 'last-run.json')
+lr = json.load(open(lr_path, encoding='utf-8'))
+lr['start_level'] = '別的模型的樓層'
+json.dump(lr, open(lr_path, 'w', encoding='utf-8'), ensure_ascii=False)
+e = run(doc)
+ok = 'error' not in e and e['checks'].get('levels_found') is False and e['checks'].get('all_pass') is False
+bad += not ok
+print('OK ' if ok else 'BAD', '樓層名稱找不到', e.get('checks'), e.get('error'))
+
+e = run(scenario('樓層區間數值', level=dict(start='L2', end='L3', offset_mm=500.0)))
+ok = e['expected']['z_mm'] == [1963.8, 10304.4] and e['level_range']['top_level'] == 'L4'
+bad += not ok
+print('OK ' if ok else 'BAD', '樓層區間數值 L2−500～L4＋500', e['expected']['z_mm'], e['level_range'])
 
 runs = json.load(open(os.path.join(WORK, 'P02-boxcheck.json'), encoding='utf-8'))['runs']
 print('runs 累積筆數', len(runs))

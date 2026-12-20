@@ -77,6 +77,14 @@ namespace BoxTo3D.Core
             UsedUnlimitedFallback = fallback;
         }
 
+        /// <summary>直接給上下緣（樓層區間模式用）；上緣不高於下緣時擲例外。</summary>
+        public static HeightRange Create(double zMin, double zMax, bool usedUnlimitedFallback)
+        {
+            if (zMax <= zMin)
+                throw new InvalidOperationException($"上緣 {zMax} 不高於下緣 {zMin}。");
+            return new HeightRange(zMin, zMax, usedUnlimitedFallback);
+        }
+
         /// <summary>
         /// 樓板平面：上緣取「頂部」、下緣取「視景深度」（機電要看到板下管線，內建轉向至視圖只到「底部」）。
         /// 天花板平面：往上看，下緣取「剖切面」、上緣取「頂部」與「視景深度」較高者。

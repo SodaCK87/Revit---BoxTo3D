@@ -1,8 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- 只測 src\BoxTo3D\Core 的純邏輯：以 Link 編進來，不參考外掛專案，所以不需要 Revit -->
+  <!-- 只測 src\BoxTo3D\Core 的純邏輯與 Ui 的對話框：以 Link 編進來，不參考外掛專案，所以不需要 Revit -->
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 樓層區間對話框是 WinForms，只建立實例不顯示 -->
+    <UseWindowsForms>true</UseWindowsForms>
     <IsPackable>false</IsPackable>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
@@ -10,6 +12,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\BoxTo3D\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\BoxTo3D\Ui\*.cs" Link="Ui\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

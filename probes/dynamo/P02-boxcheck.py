@@ -1,5 +1,7 @@
 # P02：拿外掛最近一次執行的拖框點，自己從 Revit 讀平面的方向與視圖範圍，推算「框選3D」剖面框應該長怎樣，再跟模型裡實際的框比對。
 # 預期值不經外掛的程式碼：方向、視圖範圍、樓層高程都是這支自己讀、自己算，只有拖框的兩個點取自外掛的 last-run.json（那是唯一的來源）。
+# 樓層區間模式（last-run 的 mode＝level_range）：Z 由這支依樓層名稱自己讀 ProjectElevation 算（起始−外擴、結束的上一層＋外擴），
+# 不讀外掛算好的 z_min_mm／z_max_mm；起訖樓層名稱與外擴是使用者在對話框的輸入，只能取自 last-run。
 # 每跑一次在輸出檔的 runs 尾端追加一筆，連續驗好幾種情況後一次讀。
 import clr
 import json
@@ -87,7 +89,8 @@ try:
         lr = json.load(f)
     entry['last_run'] = dict((k, lr.get(k)) for k in (
         'time', 'result', 'plan', 'plan_type', 'picked_min_mm', 'picked_max_mm', 'z_min_mm', 'z_max_mm',
-        'frame_flipped', 'unlimited_fallback', 'view3d', 'view3d_created', 'view3d_was_open', 'switched', 'zoomed', 'error'))
+        'frame_flipped', 'unlimited_fallback', 'view3d', 'view3d_created', 'view3d_was_open', 'switched', 'zoomed', 'error',
+        'mode', 'start_level', 'end_level', 'top_level', 'offset_mm'))
 
     checks = {}
     if lr.get('result') != 'ok':
@@ -146,12 +149,26 @@ try:
         def down_or(p):
             return p['elevation_mm'] if p['elevation_mm'] is not None else lo
 
-        if lr['plan_type'] == 'CeilingPlan':
+        level_mode = lr.get('mode') == 'level_range'
+        if level_mode:
+            # 依名稱找樓層；上一層＝高程嚴格高於結束樓層的最低一層，沒有就用最高樓層＋替代值（不加外擴）
+            by_name = dict((l.Name, mm(l.ProjectElevation)) for l in levels)
+            off = float(lr['offset_mm'])
+            s_el, e_el = by_name.get(lr['start_level']), by_name.get(lr['end_level'])
+            checks['levels_found'] = s_el is not None and e_el is not None
+            above = sorted((el, n) for n, el in by_name.items() if e_el is not None and el > e_el + 0.5)
+            exp_top = above[0][1] if above else None
+            top_z = above[0][0] + off if above else hi
+            exp_z = [s_el - off if s_el is not None else None, top_z]
+            entry['level_range'] = {'start_mm': s_el, 'end_mm': e_el, 'top_level': exp_top, 'offset_mm': off,
+                                    'fallback': not above}
+            checks['top_level_matches'] = exp_top == lr.get('top_level')
+        elif lr['plan_type'] == 'CeilingPlan':
             exp_z = [down_or(planes['cut']), max(up_or(planes['top']), up_or(planes['view_depth']))]
         else:
             exp_z = [down_or(planes['view_depth']), up_or(planes['top'])]
         entry['expected'] = {'u_mm': [round(x, 1) for x in exp_u], 'v_mm': [round(x, 1) for x in exp_v],
-                             'z_mm': [round(x, 1) for x in exp_z]}
+                             'z_mm': [None if x is None else round(x, 1) for x in exp_z]}
 
         # 實際的框：八個角轉到世界座標，再投影到同一組平面方向
         v3 = [v for v in FilteredElementCollector(doc).OfClass(View3D) if not v.IsTemplate and v.Name == lr['view3d']][0]
@@ -176,8 +193,10 @@ try:
         checks['z_matches'] = all(near(e, r) for e, r in zip(exp_z, act_z))
         checks['basis_z_up'] = t.BasisZ.Z > 0.999999
         checks['box_aligned_with_plan'] = abs(dot(vec(t.BasisX), fx)) > 0.999999
-        checks['all_pass'] = all(checks[k] for k in (
-            'uv_matches', 'z_matches', 'basis_z_up', 'box_aligned_with_plan', 'picked_inside_crop'))
+        keys = ['uv_matches', 'z_matches', 'basis_z_up', 'box_aligned_with_plan', 'picked_inside_crop']
+        if level_mode:
+            keys += ['levels_found', 'top_level_matches']
+        checks['all_pass'] = all(checks[k] for k in keys)
     entry['checks'] = checks
 except Exception:
     entry['error'] = traceback.format_exc()
