@@ -1,0 +1,89 @@
+{
+  "Uuid": "8c30e0e1-8ab3-5a91-a9f2-c6233ec893ac",
+  "IsCustomNode": false,
+  "Description": "BoxTo3D 探針 P04-managegroups：結果寫到 probes/out/P04-managegroups.json",
+  "Name": "P04-managegroups",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [],
+  "Outputs": [],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "# P04：驗「框選3D 視圖管理」最近一次刪除（刪一組或清除我的全部組）的結果。讀 last-run.json（mode＝manage_groups），其餘從模型讀：\n# 刪掉的 group_id 在模型裡已沒有 3D 視圖、視埠、組標題；受影響而留下的圖紙上，其餘每組的視圖都還有視埠、\n# 相鄰兩組間距等於外掛的組距 20 mm（容差 1 mm）、視埠與各組上下範圍互不重疊；\n# last-run 說刪掉的圖紙已不存在、沒刪的仍在；留下的圖紙不是空的（不然該刪）；刪掉的圖紙在刪除前沒有手放的東西。\n# 組別一律用 Extensible Storage 的組別標記認（Schema.Lookup），不靠名稱。每跑一次在輸出檔的 runs 尾端追加一筆。\nimport clr\nimport json\nimport os\nimport sys\nimport traceback\nfrom datetime import datetime\n\nclr.AddReference('RevitAPI')\nclr.AddReference('RevitServices')\nimport System\nfrom Autodesk.Revit.DB import *\nfrom Autodesk.Revit.DB.ExtensibleStorage import Schema\nfrom RevitServices.Persistence import DocumentManager\n\nOUT_PATH = os.path.join('D:/Github/Revit---BoxTo3D/probes/out', 'P04-managegroups.json')\nLAST_RUN = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'BoxTo3D', 'last-run.json')\nSCHEMA_GUID = '686f4516-6ef8-4676-81ab-cfcfe00afd37'\nFIELDS = ['group_id', 'group_index', 'created', 'creator', 'level', 'offset_mm', 'role']\nGROUP_GAP_MM = 20.0\nTOL_MM = 1.0\nSHEET_TOL_MM = 0.5\nKEEP_RUNS = 30\n\n\ndef mm(ft):\n    return round(UnitUtils.ConvertFromInternalUnits(ft, UnitTypeId.Millimeters), 1)\n\n\ndef id_value(eid):\n    # 2024 起是 Value；2022、2023 只有 IntegerValue（2026 已移除 IntegerValue）\n    try:\n        return int(eid.Value)\n    except Exception:\n        return int(eid.IntegerValue)\n\n\ndef es_get(ent, name):\n    try:\n        return ent.Get[System.String](name)\n    except Exception:\n        return ent.Get[System.String](ent.Schema.GetField(name))\n\n\ndef read_mark(el, schema):\n    if schema is None or el is None:\n        return None\n    ent = el.GetEntity(schema)\n    if ent is None or not ent.IsValid():\n        return None\n    return dict((f, es_get(ent, f)) for f in FIELDS)\n\n\ndef outline_mm(vp):\n    # 視埠框與視埠標題的聯集（紙面 mm），與外掛 SheetGeometry.UnionMm 相同\n    o = vp.GetBoxOutline()\n    xs = [o.MinimumPoint.X, o.MaximumPoint.X]\n    ys = [o.MinimumPoint.Y, o.MaximumPoint.Y]\n    try:\n        lo = vp.GetLabelOutline()\n        if lo is not None and not lo.IsEmpty:\n            xs += [lo.MinimumPoint.X, lo.MaximumPoint.X]\n            ys += [lo.MinimumPoint.Y, lo.MaximumPoint.Y]\n    except Exception:\n        pass\n    return [mm(min(xs)), mm(min(ys)), mm(max(xs)), mm(max(ys))]\n\n\ndef overlaps(a, b):\n    t = SHEET_TOL_MM\n    return a[0] < b[2] - t and b[0] < a[2] - t and a[1] < b[3] - t and b[1] < a[3] - t\n\n\ndef y_overlaps(a, b):\n    # a、b：[top, bottom]\n    return a[1] < b[0] - SHEET_TOL_MM and b[1] < a[0] - SHEET_TOL_MM\n\n\ndef sheet_state(doc, sheet, schema):\n    \"\"\"一張圖紙上的外掛組（依 group_id：視埠外框、標題插入點 Y）與非外掛元素數。\"\"\"\n    groups = {}\n    sid = id_value(sheet.Id)\n    plugin_ids = set()\n    for vid in sheet.GetAllViewports():\n        vp = doc.GetElement(vid)\n        if vp is None:\n            continue\n        m = read_mark(doc.GetElement(vp.ViewId), schema)\n        if m is None or m['role'] != 'view' or not m['group_id']:\n            continue\n        plugin_ids.add(id_value(vp.Id))\n        g = groups.setdefault(m['group_id'], {'rects': [], 'titles': [], 'view_ids': []})\n        g['rects'].append(outline_mm(vp))\n        g['view_ids'].append(id_value(vp.ViewId))\n    for n in FilteredElementCollector(doc).OfClass(TextNote):\n        if id_value(n.OwnerViewId) != sid:\n            continue\n        m = read_mark(n, schema)\n        if m is None or m['role'] != 'title' or not m['group_id']:\n            continue\n        plugin_ids.add(id_value(n.Id))\n        groups.setdefault(m['group_id'], {'rects': [], 'titles': [], 'view_ids': []})['titles'].append(mm(n.Coord.Y))\n    others = []\n    for e in FilteredElementCollector(doc).OwnedByView(sheet.Id).WhereElementIsNotElementType():\n        if e.Category is None or id_value(e.Id) in plugin_ids:\n            continue\n        others.append(e.Category.Name)\n    bands = {}\n    for gid, g in groups.items():\n        if not g['rects'] and not g['titles']:\n            continue\n        top = max(g['titles'] + [r[3] for r in g['rects']])\n        bottom = min(r[1] for r in g['rects']) if g['rects'] else top\n        bands[gid] = [top, bottom]\n    return groups, bands, others\n\n\nentry = {'probe_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'python': sys.version.split()[0]}\ntry:\n    doc = DocumentManager.Instance.CurrentDBDocument\n    entry['document'] = doc.Title\n    with open(LAST_RUN, encoding='utf-8') as f:\n        lr = json.load(f)\n    entry['last_run'] = dict((k, lr.get(k)) for k in (\n        'time', 'revit', 'addin_version', 'result', 'mode', 'action', 'user', 'deleted_group_ids', 'deleted_groups',\n        'deleted_views', 'deleted_titles', 'sheets', 'deleted_sheets', 'active_view_switched_from', 'active_view_switched_to',\n        'error', 'execute_started_at', 'execute_ended_at', 'timing_ms'))\n\n    checks = {}\n    if lr.get('result') != 'ok' or lr.get('mode') != 'manage_groups':\n        checks['last_run_ok'] = False\n    else:\n        checks['last_run_ok'] = True\n        schema = Schema.Lookup(System.Guid(SCHEMA_GUID))\n        checks['schema_found'] = schema is not None\n        deleted = set(lr.get('deleted_group_ids') or [])\n        checks['deleted_listed'] = len(deleted) > 0\n\n        # 1. 刪掉的組：視圖、視埠、標題都不在\n        left_views, left_vps, left_titles = [], [], []\n        for v in FilteredElementCollector(doc).OfClass(View3D):\n            m = read_mark(v, schema)\n            if m is not None and m['group_id'] in deleted:\n                left_views.append(v.Name)\n        for vp in FilteredElementCollector(doc).OfClass(Viewport):\n            m = read_mark(doc.GetElement(vp.ViewId), schema)\n            if m is not None and m['group_id'] in deleted:\n                left_vps.append(id_value(vp.Id))\n        for n in FilteredElementCollector(doc).OfClass(TextNote):\n            m = read_mark(n, schema)\n            if m is not None and m['role'] == 'title' and m['group_id'] in deleted:\n                left_titles.append(n.Text)\n        checks['deleted_views_gone'] = not left_views\n        checks['deleted_viewports_gone'] = not left_vps\n        checks['deleted_titles_gone'] = not left_titles\n        entry['leftovers'] = {'views': left_views, 'viewports': left_vps, 'titles': left_titles}\n\n        # 2. 受影響的圖紙\n        all_sheets = [s for s in FilteredElementCollector(doc).OfClass(ViewSheet) if not s.IsPlaceholder]\n        by_id = dict((id_value(s.Id), s) for s in all_sheets)\n        all_views = {}\n        for v in FilteredElementCollector(doc).OfClass(View3D):\n            m = read_mark(v, schema)\n            if m is not None and m['role'] == 'view' and m['group_id']:\n                all_views.setdefault(m['group_id'], []).append(id_value(v.Id))\n\n        sheet_logs = lr.get('sheets') or []\n        deleted_sheet_ids = set(int(x['sheet_id']) for x in (lr.get('deleted_sheets') or []))\n        report = []\n        kept_present, gone, viewports_ok, gaps_ok, no_overlap, not_empty, manual_kept = True, True, True, True, True, True, True\n        for sl in sheet_logs:\n            sid = int(sl['sheet_id'])\n            r = {'sheet_number': sl.get('sheet_number'), 'sheet_deleted': bool(sl.get('sheet_deleted'))}\n            if sl.get('sheet_deleted'):\n                exists = sid in by_id\n                r['exists'] = exists\n                gone = gone and not exists and sid in deleted_sheet_ids\n                # 刪掉的圖紙刪除前必須沒有手放的東西、也沒有留下的組\n                ok = int(sl.get('other_elements') or 0) == 0 and int(sl.get('remaining_groups') or 0) == 0\n                r['was_empty'] = ok\n                manual_kept = manual_kept and ok\n                report.append(r)\n                continue\n            sheet = by_id.get(sid)\n            r['exists'] = sheet is not None\n            kept_present = kept_present and sheet is not None and sid not in deleted_sheet_ids\n            if sheet is None:\n                report.append(r)\n                continue\n            groups, bands, others = sheet_state(doc, sheet, schema)\n            r['groups'] = sorted(groups.keys())\n            r['other_elements'] = len(others)\n            r['other_categories'] = sorted(set(others))\n            # 留下的圖紙要嘛還有組、要嘛有手放的東西，不然該刪\n            nonempty = len(groups) > 0 or len(others) > 0\n            r['not_empty'] = nonempty\n            not_empty = not_empty and nonempty\n            # 留下的每組（last-run 記的 shift_mm 鍵）：每張帶標記的視圖都還在這張圖紙上有視埠\n            missing = []\n            for gid in (sl.get('shift_mm') or {}).keys():\n                on_sheet = set(groups.get(gid, {}).get('view_ids', []))\n                for v in all_views.get(gid, []):\n                    if v not in on_sheet:\n                        missing.append(gid)\n                        break\n                if gid not in all_views:\n                    missing.append(gid)\n            r['groups_missing_viewports'] = missing\n            viewports_ok = viewports_ok and not missing\n            # 相鄰兩組：依頂端由上往下排，上一組底到下一組頂要等於組距（壓到上一組時是負的，一樣算錯）\n            ordered = sorted(bands.items(), key=lambda kv: -kv[1][0])\n            gaps = []\n            for (ka, a), (kb, b) in zip(ordered, ordered[1:]):\n                gap = round(a[1] - b[0], 1)\n                gaps.append({'upper': ka, 'lower': kb, 'gap_mm': gap, 'ok': abs(gap - GROUP_GAP_MM) <= TOL_MM})\n            r['gaps'] = gaps\n            gaps_ok = gaps_ok and all(g['ok'] for g in gaps)\n            rects = [rc for g in groups.values() for rc in g['rects']]\n            pairs = [(i, j) for i in range(len(rects)) for j in range(i + 1, len(rects)) if overlaps(rects[i], rects[j])]\n            band_list = list(bands.items())\n            band_pairs = [(band_list[i][0], band_list[j][0]) for i in range(len(band_list)) for j in range(i + 1, len(band_list))\n                          if y_overlaps(band_list[i][1], band_list[j][1])]\n            r['overlapping_viewports'] = pairs\n            r['overlapping_groups'] = band_pairs\n            no_overlap = no_overlap and not pairs and not band_pairs\n            r['bands_mm'] = dict(bands)\n            report.append(r)\n        # last-run 列的刪除圖紙都要在 sheets 裡標成刪掉、而且真的不在\n        for sid in deleted_sheet_ids:\n            gone = gone and sid not in by_id\n        entry['sheets'] = report\n        checks['deleted_sheets_gone'] = gone\n        checks['kept_sheets_present'] = kept_present\n        checks['remaining_have_viewports'] = viewports_ok\n        checks['gaps_equal_group_gap'] = gaps_ok\n        checks['no_overlap'] = no_overlap\n        checks['empty_sheets_deleted'] = not_empty\n        checks['manual_sheets_kept'] = manual_kept\n        keys = ['schema_found', 'deleted_listed', 'deleted_views_gone', 'deleted_viewports_gone', 'deleted_titles_gone',\n                'deleted_sheets_gone', 'kept_sheets_present', 'remaining_have_viewports', 'gaps_equal_group_gap',\n                'no_overlap', 'empty_sheets_deleted', 'manual_sheets_kept']\n        checks['all_pass'] = all(checks[k] for k in keys)\n    entry['checks'] = checks\nexcept Exception:\n    entry['error'] = traceback.format_exc()\n\nruns = []\nif os.path.exists(OUT_PATH):\n    try:\n        with open(OUT_PATH, encoding='utf-8') as f:\n            runs = json.load(f).get('runs', [])\n    except Exception:\n        runs = []\nruns = (runs + [entry])[-KEEP_RUNS:]\nos.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)\nwith open(OUT_PATH, 'w', encoding='utf-8') as f:\n    json.dump({'probe': 'P04-managegroups', 'runs': runs}, f, ensure_ascii=False, indent=2)\nOUT = entry.get('checks', entry.get('error'))\n",
+      "Engine": "CPython3",
+      "EngineName": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "08cd98af763c5827a8f61be362738d17",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "5a553777526050ec982b4a101b1c7ad5",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    }
+  ],
+  "Connectors": [],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [],
+  "Author": "BoxTo3D",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "08cd98af763c5827a8f61be362738d17",
+        "Name": "P04-managegroups",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 0.0
+      }
+    ],
+    "Annotations": [],
+    "X": 0.0,
+    "Y": 0.0,
+    "Zoom": 1.0
+  }
+}

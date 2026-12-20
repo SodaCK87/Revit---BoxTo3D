@@ -26,5 +26,22 @@ namespace BoxTo3D
             return id.Value;
 #endif
         }
+
+        /// <summary>IdValue 的反向：2024 起建構子收 long，之前只有 int。</summary>
+        public static ElementId ToElementId(long value)
+        {
+#if REVIT2022 || REVIT2023
+            return new ElementId((int)value);
+#else
+            return new ElementId(value);
+#endif
+        }
+
+        /// <summary>給管理視窗當節點 Key 的字串。</summary>
+        public static string Key(ElementId id) => IdValue(id).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        public static ElementId FromKey(string key) =>
+            long.TryParse(key, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var v)
+                ? ToElementId(v) : ElementId.InvalidElementId;
     }
 }

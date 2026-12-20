@@ -10,7 +10,7 @@
     <TargetFramework Condition="'$(RevitVersion)' &gt;= '2025'">net8.0-windows</TargetFramework>
     <AssemblyName>BoxTo3D</AssemblyName>
     <RootNamespace>BoxTo3D</RootNamespace>
-    <Version>0.4.3</Version>
+    <Version>0.5.0</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>

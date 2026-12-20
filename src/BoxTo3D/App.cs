@@ -45,6 +45,18 @@ namespace BoxTo3D
                 AvailabilityClassName = typeof(PlanViewAvailability).FullName,
             };
             panel.AddItem(compareSheet);
+
+            var manage = new PushButtonData(
+                "BoxTo3D.ManageGroups",
+                "框選3D\n視圖管理",
+                path,
+                typeof(ManageGroupsCommand).FullName)
+            {
+                ToolTip = "以組為單位列出對照圖紙上的 3D 視圖：可開啟、刪掉一整組，或清除你建立的全部組。",
+                LongDescription = "刪掉一組會連同它的 3D 視圖與組標題一起刪，下面的組往上補位；圖紙上沒有別的東西就連圖紙一起刪。刪除不再確認，誤刪可用復原。",
+                AvailabilityClassName = typeof(DocumentAvailability).FullName,
+            };
+            panel.AddItem(manage);
             return Result.Succeeded;
         }
 

@@ -178,6 +178,49 @@ namespace BoxTo3D.Core
         public static double ReplaceShift(double oldBottom, double newBottom) => newBottom - oldBottom;
 
         /// <summary>
+        /// 刪掉一組後它下面各組要往上移的 Y 距離：最上面那一組補到被刪那組的頂端，
+        /// 下面各組彼此之間、與被刪那組上面一組之間的距離都不變（等於拿一組零高度的組去取代它）。
+        /// 下面沒有組時回 0。
+        /// </summary>
+        public static double DeleteShift(GroupBand deleted, IEnumerable<GroupBand> below)
+        {
+            if (deleted == null)
+                throw new ArgumentNullException(nameof(deleted));
+            var list = (below ?? Enumerable.Empty<GroupBand>()).Where(b => b != null).ToList();
+            return list.Count == 0 ? 0 : deleted.Top - list.Max(b => b.Top);
+        }
+
+        /// <summary>
+        /// 一張圖紙一次刪掉幾組（「清除我的全部組」）後，留下的各組各要移多少（Key → Y 位移，沒移的是 0）。
+        /// 由上往下逐組刪：每刪一組就照 DeleteShift 把它下面（含還沒輪到刪的）整體往上補，與一次刪一組連做幾次結果相同。
+        /// </summary>
+        public static Dictionary<string, double> DeleteShifts(IEnumerable<GroupBand> bands, ICollection<string> deleteKeys, double tolerance = 1e-6)
+        {
+            var current = (bands ?? Enumerable.Empty<GroupBand>()).Where(b => b != null)
+                .GroupBy(b => b.Key, StringComparer.Ordinal).Select(g => g.First())
+                .ToDictionary(b => b.Key, b => b, StringComparer.Ordinal);
+            var doomed = new HashSet<string>(deleteKeys ?? (ICollection<string>)new string[0], StringComparer.Ordinal);
+            var shifts = current.Keys.Where(k => !doomed.Contains(k)).ToDictionary(k => k, k => 0.0, StringComparer.Ordinal);
+
+            foreach (var key in current.Values.Where(b => doomed.Contains(b.Key)).OrderByDescending(b => b.Top).Select(b => b.Key).ToList())
+            {
+                var d = current[key];
+                current.Remove(key);
+                var below = Below(current.Values, d, tolerance);
+                double s = DeleteShift(d, below);
+                if (Math.Abs(s) <= tolerance)
+                    continue;
+                foreach (var b in below)
+                {
+                    current[b.Key] = new GroupBand(b.Key, b.Top + s, b.Bottom + s);
+                    if (shifts.ContainsKey(b.Key))
+                        shifts[b.Key] += s;
+                }
+            }
+            return shifts;
+        }
+
+        /// <summary>
         /// 被取代那組下面的組：整組頂端不高於舊組最低緣。左右並排、上下有重疊的組不算（不去動它）。
         /// 依頂端由高到低回傳。
         /// </summary>
