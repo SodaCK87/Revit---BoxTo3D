@@ -82,7 +82,7 @@ foreach ($year in $RevitVersion) {
 $xml = @"
 <?xml version="1.0" encoding="utf-8"?>
 <ApplicationPackage SchemaVersion="1.0" AutodeskProduct="Revit" ProductType="Application" Name="BoxTo3D" AppVersion="$appVersion" ProductCode="{3B0F6E2A-8C41-4D7E-A5B9-1F2C6D8E4A73}" UpgradeCodes="{C7A2E915-4B6D-4F38-9E1A-5D0B3C7F2E86}">
-  <CompanyDetails Name="BX3" />
+  <CompanyDetails Name="BXT" />
 $($components -join "`r`n")
 </ApplicationPackage>
 "@

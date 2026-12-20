@@ -8,7 +8,7 @@ namespace BoxTo3D.Core
     /// <summary>對照圖紙的視圖名稱、圖紙編號與組標題。</summary>
     public static class CompareNaming
     {
-        public const string SheetPrefix = "BX3";
+        public const string SheetPrefix = "BXT";
         public const string SheetNamePrefix = "框選對照";
 
         /// <summary>「框選3D - 使用者 - 組序號 - 樓層」，各段先清掉 Revit 不接受的字元。</summary>

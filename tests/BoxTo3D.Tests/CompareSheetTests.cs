@@ -118,9 +118,9 @@ namespace BoxTo3D.Tests
         [Test]
         public void 圖紙編號與名稱()
         {
-            Assert.That(CompareNaming.SheetNumber("ben"), Is.EqualTo("BX3-ben"));
-            Assert.That(CompareNaming.SheetNumber(" a|b "), Is.EqualTo("BX3-a_b"));
-            Assert.That(CompareNaming.SheetNumber(null), Is.EqualTo("BX3"));
+            Assert.That(CompareNaming.SheetNumber("ben"), Is.EqualTo("BXT-ben"));
+            Assert.That(CompareNaming.SheetNumber(" a|b "), Is.EqualTo("BXT-a_b"));
+            Assert.That(CompareNaming.SheetNumber(null), Is.EqualTo("BXT"));
             Assert.That(CompareNaming.SheetName("ben"), Is.EqualTo("框選對照 - ben"));
         }
 

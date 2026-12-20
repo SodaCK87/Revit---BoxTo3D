@@ -6,7 +6,7 @@
 
 ## 問題
 
-1. [BX3-001 🟡 建對照圖紙時VendorId被拒](問題/建對照圖紙時VendorId被拒.md) — SchemaBuilder.SetVendorId("BX3") 擲 ArgumentException，整組回滾（2026-12-20）
+1. [BXT-001 🟡 建對照圖紙時VendorId被拒](問題/建對照圖紙時VendorId被拒.md) — SetVendorId("BX3") 擲 ArgumentException，整組回滾（2026-12-20）
 
 ## 決策
 
@@ -15,7 +15,7 @@
 1. [採用 逐版建置與NuGet參考組件](決策/逐版建置與NuGet參考組件.md) — 每個 Revit 年份各建一次，API 參考取自 Nice3point 套件（2026-12-20）
 1. [採用 對話框用WinForms](決策/對話框用WinForms.md) — 樓層區間對話框用 WinForms 純程式碼建，避開 Revit 對 WPF 的樣式注入（2026-12-20）
 1. [採用 對照圖紙的組別與排版](決策/對照圖紙的組別與排版.md) — 一次拖框一組，標記存在視圖上，一組一列、一層一欄往下累加（2026-12-20）
-1. [採用 專案定位](決策/專案定位.md) — 給同事雙擊安裝的 Revit 2022–2026 外掛，代號 BX3，本機 git（2026-12-20）
+1. [採用 專案定位](決策/專案定位.md) — 給同事雙擊安裝的 Revit 2022–2026 外掛，代號 BXT，本機 git（2026-12-20）
 
 ## 環境
 

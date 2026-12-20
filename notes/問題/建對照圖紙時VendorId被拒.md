@@ -1,8 +1,8 @@
 ---
 title: '建對照圖紙時VendorId被拒'
 date: 2026-12-20
-gist: 'SchemaBuilder.SetVendorId("BX3") 擲 ArgumentException，整組回滾'
-id: BX3-001
+gist: 'SetVendorId("BX3") 擲 ArgumentException，整組回滾'
+id: BXT-001
 status: 🟡
 ---
 # 建對照圖紙時VendorId被拒
@@ -13,7 +13,7 @@ v0.4.0 第一次在 Revit 2025.5（Snowdon Towers Sample HVAC.rvt）跑「框選
 
 ## 原因
 
-`GroupMark` 建 Extensible Storage schema 時呼叫 `SetVendorId("BX3")`（沿用 `.addin` 的 VendorId），Revit 不收這個值。📌 為什麼不收沒有查證（長度或格式規則）；`.addin` 的 VendorId 同樣是 "BX3"，外掛載入不受影響。
+`GroupMark` 建 Extensible Storage schema 時呼叫 `SetVendorId("BX3")`（沿用 `.addin` 的 VendorId），Revit 不收這個值。📌 為什麼不收沒有查證（長度或格式規則）；`.addin` 的 VendorId 當時同樣是 "BX3"，外掛載入不受影響（之後專案代號改成 BXT，`.addin` 跟著改）。
 
 ## 處置
 

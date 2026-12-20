@@ -5,7 +5,7 @@
     <Assembly>BoxTo3D.dll</Assembly>
     <AddInId>8F1C2B6E-5D3A-4E7B-9A41-B0C3D27E6F15</AddInId>
     <FullClassName>BoxTo3D.App</FullClassName>
-    <VendorId>BX3</VendorId>
+    <VendorId>BXT</VendorId>
     <VendorDescription>BoxTo3D</VendorDescription>
   </AddIn>
 </RevitAddIns>

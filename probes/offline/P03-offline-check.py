@@ -217,7 +217,7 @@ def build(*, user='ben', angle=0.0, vt=1, flip_view=False, picked=((-30000, 1200
     vs = sorted(p[0] * up[0] + p[1] * up[1] for p in picked)
     t = Transform(fx, up, (0, 0, 1))
 
-    sheet = ViewSheet('BX3-' + ''.join('_' if c in chr(92) + ':{}[]|;<>?`~' else c for c in user.strip()))
+    sheet = ViewSheet('BXT-' + ''.join('_' if c in chr(92) + ':{}[]|;<>?`~' else c for c in user.strip()))
     els = levels + [plan, sheet]
     world = {'views': {}, 'notes': {}, 'sheet': sheet, 'plan': plan}
     top = 0.0
@@ -334,7 +334,7 @@ def title_other_group(w):
 
 
 def sheet_number_wrong(w):
-    w['sheet'].SheetNumber = 'BX3-someone'
+    w['sheet'].SheetNumber = 'BXT-someone'
 
 
 def lr_z_garbage(lr):

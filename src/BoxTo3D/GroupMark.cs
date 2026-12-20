@@ -25,7 +25,7 @@ namespace BoxTo3D
             b.SetSchemaName(SchemaName);
             b.SetReadAccessLevel(AccessLevel.Public);
             b.SetWriteAccessLevel(AccessLevel.Public);
-            // 不設 VendorId：讀寫都是 Public 時用不到，而 Revit 2025.5 拒收 "BX3"（ArgumentException，見 BX3-001）
+            // 不設 VendorId：讀寫都是 Public 時用不到，而 Revit 2025.5 拒收當時的 "BX3"（ArgumentException，見 BXT-001）
             b.SetDocumentation("BoxTo3D 對照圖紙的組別標記（一次拖框＝一組）。");
             foreach (var name in GroupMarkData.FieldNames)
                 b.AddSimpleField(name, typeof(string));

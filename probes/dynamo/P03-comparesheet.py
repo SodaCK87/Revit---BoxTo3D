@@ -205,8 +205,8 @@ try:
         checks['box_aligned_with_plan'] = len(actual) > 0 and all(x['aligned'] for x in actual)
         checks['section_box_active'] = len(actual) > 0 and all(x['section_box_active'] for x in actual)
 
-        # 4. 圖紙：BX3-使用者，每張都有視埠、同組同一列且依高程由左到右、所有視埠互不重疊、組標題在
-        exp_number = 'BX3-' + clean(doc.Application.Username) if clean(doc.Application.Username) else 'BX3'
+        # 4. 圖紙：BXT-使用者，每張都有視埠、同組同一列且依高程由左到右、所有視埠互不重疊、組標題在
+        exp_number = 'BXT-' + clean(doc.Application.Username) if clean(doc.Application.Username) else 'BXT'
         sheets = [s for s in FilteredElementCollector(doc).OfClass(ViewSheet) if not s.IsPlaceholder and s.SheetNumber == exp_number]
         checks['sheet_found'] = len(sheets) == 1 and lr.get('sheet_number') == exp_number
         entry['sheet'] = {'expected_number': exp_number, 'found': len(sheets)}
