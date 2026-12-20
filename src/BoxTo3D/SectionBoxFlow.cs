@@ -131,7 +131,7 @@ namespace BoxTo3D
             PickedBox picked;
             try
             {
-                picked = uidoc.Selection.PickBox(PickBoxStyle.Enclosing, prompt);
+                picked = BoxTo3D.Ui.PickHintOverlay.Around(() => uidoc.Selection.PickBox(PickBoxStyle.Enclosing, prompt), log);
             }
             catch (Autodesk.Revit.Exceptions.OperationCanceledException)
             {
