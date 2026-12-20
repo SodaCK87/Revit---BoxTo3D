@@ -14,4 +14,4 @@ gist: 'Revit 2025.5 實測 Min.Y 大於 Max.Y，要逐軸排序'
 
 Min.Y（13998.3）大於 Max.Y（8517.4），所以 `Selection.PickBox` 回的 Min／Max 不是排好序的角點，是拖框的起點與終點，`PickRect.Normalize` 逐軸排序是必要的。Z 落在平面所屬樓層 L3 的高程（5740.4）。
 
-還沒量的：只點一下不拖時回什麼（技術點 1 的另一半），以及平面有旋轉時 Min／Max 是不是仍在世界座標。
+後續補量（見 [v0.2補驗四種情況](v02補驗四種情況.md)）：只點一下不拖時 `PickBox` 不等第二下、直接回 Min＝Max，由 `PickRect.Normalize` 擋掉；平面旋轉 30° 時 Min／Max 仍是世界座標。
