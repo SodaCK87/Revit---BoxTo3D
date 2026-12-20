@@ -1,0 +1,89 @@
+{
+  "Uuid": "dfc7f87e-1f15-556e-a03c-36901140adb7",
+  "IsCustomNode": false,
+  "Description": "BoxTo3D 探針 P02-boxcheck：結果寫到 probes/out/P02-boxcheck.json",
+  "Name": "P02-boxcheck",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [],
+  "Outputs": [],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "# P02：拿外掛最近一次執行的拖框點，自己從 Revit 讀平面的方向與視圖範圍，推算「框選3D」剖面框應該長怎樣，再跟模型裡實際的框比對。\n# 預期值不經外掛的程式碼：方向、視圖範圍、樓層高程都是這支自己讀、自己算，只有拖框的兩個點取自外掛的 last-run.json（那是唯一的來源）。\n# 每跑一次在輸出檔的 runs 尾端追加一筆，連續驗好幾種情況後一次讀。\nimport clr\nimport json\nimport os\nimport sys\nimport traceback\nfrom datetime import datetime\n\nclr.AddReference('RevitAPI')\nclr.AddReference('RevitServices')\nfrom Autodesk.Revit.DB import *\nfrom RevitServices.Persistence import DocumentManager\n\nOUT_PATH = os.path.join('D:/Github/Revit---BoxTo3D/probes/out', 'P02-boxcheck.json')\nLAST_RUN = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'BoxTo3D', 'last-run.json')\nTOL_MM = 1.0\nUNLIMITED_MARGIN_MM = 10000.0\nKEEP_RUNS = 30\n\n\ndef mm(ft):\n    return round(UnitUtils.ConvertFromInternalUnits(ft, UnitTypeId.Millimeters), 1)\n\n\ndef vec(p):\n    return [p.X, p.Y, p.Z]\n\n\ndef dot(a, b):\n    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]\n\n\ndef cross(a, b):\n    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]\n\n\ndef parse_point(s):\n    return [float(x) for x in s.strip().strip('()').split(',')]\n\n\ndef type_name(v):\n    # CPython3 把 .NET enum 轉成 int，只能跟成員比\n    if v.ViewType == ViewType.FloorPlan:\n        return 'FloorPlan'\n    if v.ViewType == ViewType.CeilingPlan:\n        return 'CeilingPlan'\n    return str(v.ViewType)\n\n\ndef plane(doc, vr, which, gen_elev, elevs):\n    lid = vr.GetLevelId(which)\n    off = mm(vr.GetOffset(which))\n    info = {'offset_mm': off}\n    if lid.Equals(PlanViewRange.Unlimited) or lid.Equals(ElementId.InvalidElementId):\n        info['kind'] = 'Unlimited'\n        info['elevation_mm'] = None\n    elif lid.Equals(PlanViewRange.LevelAbove):\n        above = [e for e in elevs if e > gen_elev + 0.5]\n        info['kind'] = 'LevelAbove'\n        info['elevation_mm'] = min(above) + off if above else None\n    elif lid.Equals(PlanViewRange.LevelBelow):\n        below = [e for e in elevs if e < gen_elev - 0.5]\n        info['kind'] = 'LevelBelow'\n        info['elevation_mm'] = max(below) + off if below else None\n    elif lid.Equals(PlanViewRange.Current):\n        info['kind'] = 'Current'\n        info['elevation_mm'] = gen_elev + off\n    else:\n        lvl = doc.GetElement(lid)\n        info['kind'] = 'Specific'\n        info['level'] = lvl.Name if isinstance(lvl, Level) else None\n        info['elevation_mm'] = mm(lvl.ProjectElevation) + off if isinstance(lvl, Level) else None\n    return info\n\n\ndef near(a, b):\n    return a is not None and b is not None and abs(a - b) <= TOL_MM\n\n\nentry = {'probe_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'python': sys.version.split()[0]}\ntry:\n    doc = DocumentManager.Instance.CurrentDBDocument\n    entry['document'] = doc.Title\n    with open(LAST_RUN, encoding='utf-8') as f:\n        lr = json.load(f)\n    entry['last_run'] = dict((k, lr.get(k)) for k in (\n        'time', 'result', 'plan', 'plan_type', 'picked_min_mm', 'picked_max_mm', 'z_min_mm', 'z_max_mm',\n        'frame_flipped', 'unlimited_fallback', 'view3d', 'view3d_created', 'view3d_was_open', 'switched', 'zoomed', 'error'))\n\n    checks = {}\n    if lr.get('result') != 'ok':\n        checks['last_run_ok'] = False\n    else:\n        plans = [v for v in FilteredElementCollector(doc).OfClass(ViewPlan)\n                 if not v.IsTemplate and v.Name == lr['plan'] and type_name(v) == lr['plan_type']]\n        entry['plan_matches_found'] = len(plans)\n        plan = plans[0]\n        right, up = vec(plan.RightDirection), vec(plan.UpDirection)\n        entry['plan_right'] = [round(x, 6) for x in right]\n        entry['plan_up'] = [round(x, 6) for x in up]\n        entry['plan_rotated'] = abs(right[0] - 1.0) > 1e-6\n        fx = right\n        if cross(right, up)[2] < 0:\n            fx = [-right[0], -right[1], -right[2]]\n        entry['expected_flip'] = fx is not right\n\n        # 拖框點投影到平面方向上排序，得到預期的 u、v 範圍\n        a, b = parse_point(lr['picked_min_mm']), parse_point(lr['picked_max_mm'])\n        exp_u = sorted([dot(a, fx), dot(b, fx)])\n        exp_v = sorted([dot(a, up), dot(b, up)])\n\n        # 外掛與本探針都假設 PickBox 回世界座標；若其實是視圖本地座標，兩邊會一起錯而互相印證。\n        # 拿平面的裁剪框（轉成世界座標）當獨立參照：拖框點要落在裁剪框內\n        cb = plan.CropBox\n        ct = cb.Transform\n        crop = []\n        for x in (cb.Min.X, cb.Max.X):\n            for y in (cb.Min.Y, cb.Max.Y):\n                p = ct.OfPoint(XYZ(x, y, cb.Min.Z))\n                crop.append([mm(p.X), mm(p.Y), mm(p.Z)])\n        crop_u = [min(dot(p, fx) for p in crop), max(dot(p, fx) for p in crop)]\n        crop_v = [min(dot(p, up) for p in crop), max(dot(p, up) for p in crop)]\n        entry['crop'] = {'u_mm': [round(x, 1) for x in crop_u], 'v_mm': [round(x, 1) for x in crop_v],\n                         'active': plan.CropBoxActive}\n        checks['picked_inside_crop'] = (crop_u[0] - TOL_MM <= exp_u[0] and exp_u[1] <= crop_u[1] + TOL_MM and\n                                        crop_v[0] - TOL_MM <= exp_v[0] and exp_v[1] <= crop_v[1] + TOL_MM)\n\n        levels = list(FilteredElementCollector(doc).OfClass(Level))\n        elevs = [mm(l.ProjectElevation) for l in levels]\n        gen_elev = mm(plan.GenLevel.ProjectElevation)\n        vr = plan.GetViewRange()\n        planes = {\n            'top': plane(doc, vr, PlanViewPlane.TopClipPlane, gen_elev, elevs),\n            'cut': plane(doc, vr, PlanViewPlane.CutPlane, gen_elev, elevs),\n            'bottom': plane(doc, vr, PlanViewPlane.BottomClipPlane, gen_elev, elevs),\n            'view_depth': plane(doc, vr, PlanViewPlane.ViewDepthPlane, gen_elev, elevs),\n        }\n        entry['view_range'] = planes\n        hi, lo = max(elevs) + UNLIMITED_MARGIN_MM, min(elevs) - UNLIMITED_MARGIN_MM\n\n        def up_or(p):\n            return p['elevation_mm'] if p['elevation_mm'] is not None else hi\n\n        def down_or(p):\n            return p['elevation_mm'] if p['elevation_mm'] is not None else lo\n\n        if lr['plan_type'] == 'CeilingPlan':\n            exp_z = [down_or(planes['cut']), max(up_or(planes['top']), up_or(planes['view_depth']))]\n        else:\n            exp_z = [down_or(planes['view_depth']), up_or(planes['top'])]\n        entry['expected'] = {'u_mm': [round(x, 1) for x in exp_u], 'v_mm': [round(x, 1) for x in exp_v],\n                             'z_mm': [round(x, 1) for x in exp_z]}\n\n        # 實際的框：八個角轉到世界座標，再投影到同一組平面方向\n        v3 = [v for v in FilteredElementCollector(doc).OfClass(View3D) if not v.IsTemplate and v.Name == lr['view3d']][0]\n        bb = v3.GetSectionBox()\n        t = bb.Transform\n        pts = []\n        for x in (bb.Min.X, bb.Max.X):\n            for y in (bb.Min.Y, bb.Max.Y):\n                for z in (bb.Min.Z, bb.Max.Z):\n                    p = t.OfPoint(XYZ(x, y, z))\n                    pts.append([mm(p.X), mm(p.Y), mm(p.Z)])\n        act_u = [min(dot(p, fx) for p in pts), max(dot(p, fx) for p in pts)]\n        act_v = [min(dot(p, up) for p in pts), max(dot(p, up) for p in pts)]\n        act_z = [min(p[2] for p in pts), max(p[2] for p in pts)]\n        entry['actual'] = {'u_mm': [round(x, 1) for x in act_u], 'v_mm': [round(x, 1) for x in act_v],\n                           'z_mm': [round(x, 1) for x in act_z], 'section_box_active': v3.IsSectionBoxActive,\n                           'basis_x': [round(t.BasisX.X, 6), round(t.BasisX.Y, 6), round(t.BasisX.Z, 6)],\n                           'basis_z': [round(t.BasisZ.X, 6), round(t.BasisZ.Y, 6), round(t.BasisZ.Z, 6)]}\n\n        checks['last_run_ok'] = True\n        checks['uv_matches'] = all(near(e, r) for e, r in zip(exp_u + exp_v, act_u + act_v))\n        checks['z_matches'] = all(near(e, r) for e, r in zip(exp_z, act_z))\n        checks['basis_z_up'] = t.BasisZ.Z > 0.999999\n        checks['box_aligned_with_plan'] = abs(dot(vec(t.BasisX), fx)) > 0.999999\n        checks['all_pass'] = all(checks[k] for k in (\n            'uv_matches', 'z_matches', 'basis_z_up', 'box_aligned_with_plan', 'picked_inside_crop'))\n    entry['checks'] = checks\nexcept Exception:\n    entry['error'] = traceback.format_exc()\n\nruns = []\nif os.path.exists(OUT_PATH):\n    try:\n        with open(OUT_PATH, encoding='utf-8') as f:\n            runs = json.load(f).get('runs', [])\n    except Exception:\n        runs = []\nruns = (runs + [entry])[-KEEP_RUNS:]\nos.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)\nwith open(OUT_PATH, 'w', encoding='utf-8') as f:\n    json.dump({'probe': 'P02-boxcheck', 'runs': runs}, f, ensure_ascii=False, indent=2)\nOUT = entry.get('checks', entry.get('error'))\n",
+      "Engine": "CPython3",
+      "EngineName": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "7c07329b834653a688d1fe0b339a7602",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "d2dd0fe67daf57e09d9e3f216effe727",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    }
+  ],
+  "Connectors": [],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [],
+  "Author": "BoxTo3D",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "7c07329b834653a688d1fe0b339a7602",
+        "Name": "P02-boxcheck",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 0.0
+      }
+    ],
+    "Annotations": [],
+    "X": 0.0,
+    "Y": 0.0,
+    "Zoom": 1.0
+  }
+}
