@@ -3,7 +3,7 @@ title: '建對照圖紙時VendorId被拒'
 date: 2026-12-20
 gist: 'SetVendorId("BX3") 擲 ArgumentException，整組回滾'
 id: BXT-001
-status: 🟡
+status: ✅
 ---
 # 建對照圖紙時VendorId被拒
 
@@ -21,4 +21,4 @@ v0.4.0 第一次在 Revit 2025.5（Snowdon Towers Sample HVAC.rvt）跑「框選
 
 ## 守著它的是什麼
 
-離線測試與探針的假 Revit 型別都碰不到 `SchemaBuilder`，這條缺陷只有在 Revit 裡跑對照圖紙才會現形。🟡 改成 ✅ 的條件：v0.4 實測時 P03 的 `schema_found`、`marks_consistent` 為 true；陽性對照是把 `SetVendorId("BX3")` 加回去，同樣的操作要再擲這個例外。
+離線測試與探針的假 Revit 型別都碰不到 `SchemaBuilder`，這條缺陷只有在 Revit 裡跑對照圖紙才會現形。✅ 2026-12-20 用 0.4.2 在 Revit 2025.5 新增一組，P03 的 `schema_found`、`marks_consistent`、`sheet_marked` 都是 true（見 `notes\量測\v042對照圖紙實測.md`）；陽性對照就是 v0.4.0 那次：同樣的操作帶著 `SetVendorId("BX3")` 擲了這個例外。

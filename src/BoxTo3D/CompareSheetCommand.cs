@@ -291,7 +291,8 @@ namespace BoxTo3D
                             log["result"] = "locked_by_template";
                             return Result.Cancelled;
                         }
-                        bool scaleSet = TrySetScale(view, ViewScale);
+                        int scaleBefore = view.Scale;
+                        bool scaleSet = TrySetScale(view, ViewScale, out var scaleError);
                         var hidden = HideCategories(view);
                         view.IsSectionBoxActive = true;
                         view.SetSectionBox(SectionBoxFlow.MakeSectionBox(frame, rect, lp.Range));
@@ -306,12 +307,18 @@ namespace BoxTo3D
                             ["top_level"] = lp.TopLevel,
                             ["fallback"] = lp.Range.UsedUnlimitedFallback,
                             ["scale_set"] = scaleSet,
+                            ["scale_before"] = scaleBefore,
+                            ["scale_after"] = view.Scale,
+                            ["scale_error"] = scaleError,
                             ["template_name"] = appliedTemplate,
                             ["template_removed"] = templateRemoved,
                             ["hidden_categories"] = hidden,
                         });
                     }
                     timer.Mark("create_views");
+                    // 新 3D 視圖要先重算一次，放上圖紙的視埠才有外框（0.4.2 拿掉這次後，Extent 擲 NullReferenceException，見 BXT-004）
+                    doc.Regenerate();
+                    timer.Mark("regenerate_views");
 
                     var groupTop = oldBand != null ? oldBand.Top : SheetLayout.GroupTop(SheetLayout.LowestBottom(existing), Spacing);
                     log["sheet_existing_items"] = existingCount;
@@ -431,14 +438,23 @@ namespace BoxTo3D
             return hidden;
         }
 
-        /// <summary>視圖樣板管著比例時改不動，不去動樣板，照樣板的比例放。</summary>
-        private static bool TrySetScale(View view, int scale)
+        /// <summary>
+        /// 視圖樣板管著比例時改不動，不去動樣板，照樣板的比例放。
+        /// 不看 VIEW_SCALE 參數的 IsReadOnly：0.4.1／0.4.2 沒套樣板也回唯讀，比例一直沒設上（BXT-002）。
+        /// </summary>
+        private static bool TrySetScale(View view, int scale, out string error)
         {
-            var p = view.get_Parameter(BuiltInParameter.VIEW_SCALE);
-            if (p == null || p.IsReadOnly)
+            error = null;
+            try
+            {
+                view.Scale = scale;
+            }
+            catch (Exception ex)
+            {
+                error = ex.GetType().Name + ": " + ex.Message;
                 return false;
-            view.Scale = scale;
-            return true;
+            }
+            return view.Scale == scale;
         }
 
         private static ElementId TextNoteTypeId(Document doc)

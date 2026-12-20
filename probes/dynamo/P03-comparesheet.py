@@ -133,7 +133,7 @@ try:
     with open(LAST_RUN, encoding='utf-8') as f:
         lr = json.load(f)
     entry['last_run'] = dict((k, lr.get(k)) for k in (
-        'time', 'result', 'mode', 'plan', 'plan_type', 'picked_min_mm', 'picked_max_mm', 'frame_flipped',
+        'time', 'revit', 'addin_version', 'result', 'mode', 'plan', 'plan_type', 'picked_min_mm', 'picked_max_mm', 'frame_flipped',
         'offset_mm', 'group_id', 'group_index', 'sheet_number', 'sheet_created', 'sheet_choice', 'sheet_mark_added',
         'group_action', 'replaced_group_id', 'replaced_group_index', 'replaced_top_mm', 'replaced_bottom_mm',
         'below_groups', 'shift_mm', 'levels', 'error',
