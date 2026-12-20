@@ -10,13 +10,15 @@
     <TargetFramework Condition="'$(RevitVersion)' &gt;= '2025'">net8.0-windows</TargetFramework>
     <AssemblyName>BoxTo3D</AssemblyName>
     <RootNamespace>BoxTo3D</RootNamespace>
-    <Version>0.5.1</Version>
+    <Version>0.6.0</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <PlatformTarget>x64</PlatformTarget>
     <!-- 樓層區間對話框用 WinForms：Revit 會對外掛的 WPF 內容注入樣式，WinForms 不受影響 -->
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Ribbon 圖示用 WPF 繪製（RibbonIcons）；對話框仍是 WinForms -->
+    <UseWPF>true</UseWPF>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- 各版本輸出分開，部署腳本照年份取 -->
     <BaseOutputPath>bin\$(RevitVersion)\</BaseOutputPath>

@@ -20,6 +20,8 @@ namespace BoxTo3D
                 LongDescription = "3D 視圖每人一張（框選3D - 使用者名稱），重複使用；已轉好的視角會保留。可在「快速鍵」對話框替這個指令指派快速鍵。",
                 AvailabilityClassName = typeof(PlanViewAvailability).FullName,
             };
+            viewRange.LargeImage = RibbonIcons.ViewRange(32);
+            viewRange.Image = RibbonIcons.ViewRange(16);
             panel.AddItem(viewRange);
 
             var levelRange = new PushButtonData(
@@ -32,6 +34,8 @@ namespace BoxTo3D
                 LongDescription = "高度從起始樓層到結束樓層的上一層，上下各再外擴；下次會帶上次選的樓層與距離。3D 視圖與「框選3D 視圖範圍」共用同一張。",
                 AvailabilityClassName = typeof(PlanViewAvailability).FullName,
             };
+            levelRange.LargeImage = RibbonIcons.LevelRange(32);
+            levelRange.Image = RibbonIcons.LevelRange(16);
             panel.AddItem(levelRange);
 
             var compareSheet = new PushButtonData(
@@ -44,6 +48,8 @@ namespace BoxTo3D
                 LongDescription = "樓層可按住 Ctrl 加選、Shift 連續選。每層高度從該層到上一層，上下各再外擴。每次拖框在圖紙上往下加一列，不取代之前的。",
                 AvailabilityClassName = typeof(PlanViewAvailability).FullName,
             };
+            compareSheet.LargeImage = RibbonIcons.CompareSheet(32);
+            compareSheet.Image = RibbonIcons.CompareSheet(16);
             panel.AddItem(compareSheet);
 
             var manage = new PushButtonData(
@@ -56,6 +62,8 @@ namespace BoxTo3D
                 LongDescription = "刪掉一組會連同它的 3D 視圖與組標題一起刪，下面的組往上補位；圖紙上沒有別的東西就連圖紙一起刪。刪除不再確認，誤刪可用復原。",
                 AvailabilityClassName = typeof(DocumentAvailability).FullName,
             };
+            manage.LargeImage = RibbonIcons.ManageGroups(32);
+            manage.Image = RibbonIcons.ManageGroups(16);
             panel.AddItem(manage);
             return Result.Succeeded;
         }
