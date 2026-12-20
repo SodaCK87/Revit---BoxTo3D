@@ -49,7 +49,8 @@ def plan_info(doc, v):
         planes[key] = plane_info(doc, vr, plane)
     return {
         'name': v.Name,
-        'type': str(v.ViewType),
+        # CPython3 的 str() 對 .NET enum 給數字（FloorPlan 印成 1），要名稱得用 ToString()
+        'type': v.ViewType.ToString(),
         'gen_level': v.GenLevel.Name if v.GenLevel else None,
         'right': [round(v.RightDirection.X, 6), round(v.RightDirection.Y, 6), round(v.RightDirection.Z, 6)],
         'up': [round(v.UpDirection.X, 6), round(v.UpDirection.Y, 6), round(v.UpDirection.Z, 6)],
@@ -102,7 +103,11 @@ try:
     result['section_boxes'] = boxes
 
     checks = {}
-    o2v = [b for b in boxes if b['name'].startswith('{3D')]
+    # 驗收的前提：L3 樓板平面的視景深度要設在 L2，否則 boxto3d 那條比的不是 2464
+    floor = [p for p in result['l3_plans'] if p['type'] == 'FloorPlan']
+    if floor:
+        checks['l3_view_depth_is_l2'] = floor[0]['view_range']['view_depth'].get('level') == 'L2'
+    o2v =[b for b in boxes if b['name'].startswith('{3D')]
     if o2v:
         z = o2v[0]['world_z_mm']
         checks['orient_to_view_z_mm'] = z
