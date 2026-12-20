@@ -49,8 +49,8 @@ def plan_info(doc, v):
         planes[key] = plane_info(doc, vr, plane)
     return {
         'name': v.Name,
-        # CPython3 的 str() 對 .NET enum 給數字（FloorPlan 印成 1），要名稱得用 ToString()
-        'type': v.ViewType.ToString(),
+        # Dynamo 3.3 的 CPython3 把 .NET enum 轉成 Python int：str() 給數字、也沒有 ToString()，只能跟成員比
+        'type': 'FloorPlan' if v.ViewType == ViewType.FloorPlan else 'CeilingPlan' if v.ViewType == ViewType.CeilingPlan else str(v.ViewType),
         'gen_level': v.GenLevel.Name if v.GenLevel else None,
         'right': [round(v.RightDirection.X, 6), round(v.RightDirection.Y, 6), round(v.RightDirection.Z, 6)],
         'up': [round(v.UpDirection.X, 6), round(v.UpDirection.Y, 6), round(v.UpDirection.Z, 6)],
@@ -93,21 +93,22 @@ try:
     active = DocumentManager.Instance.CurrentUIDocument.ActiveView
     result['active_view'] = active.Name
 
+    # 剖面框先讀先寫：驗收要的是它，後面讀平面出錯也不會一起丟掉
+    boxes = [box_info(v) for v in FilteredElementCollector(doc).OfClass(View3D)
+             if not v.IsTemplate and v.IsSectionBoxActive]
+    result['section_boxes'] = boxes
+
     plans = [v for v in FilteredElementCollector(doc).OfClass(ViewPlan)
              if not v.IsTemplate and v.GenLevel is not None and v.GenLevel.Name == 'L3'
              and v.ViewType in (ViewType.FloorPlan, ViewType.CeilingPlan)]
     result['l3_plans'] = [plan_info(doc, v) for v in plans]
-
-    boxes = [box_info(v) for v in FilteredElementCollector(doc).OfClass(View3D)
-             if not v.IsTemplate and v.IsSectionBoxActive]
-    result['section_boxes'] = boxes
 
     checks = {}
     # 驗收的前提：L3 樓板平面的視景深度要設在 L2，否則 boxto3d 那條比的不是 2464
     floor = [p for p in result['l3_plans'] if p['type'] == 'FloorPlan']
     if floor:
         checks['l3_view_depth_is_l2'] = floor[0]['view_range']['view_depth'].get('level') == 'L2'
-    o2v =[b for b in boxes if b['name'].startswith('{3D')]
+    o2v = [b for b in boxes if b['name'].startswith('{3D')]
     if o2v:
         z = o2v[0]['world_z_mm']
         checks['orient_to_view_z_mm'] = z
