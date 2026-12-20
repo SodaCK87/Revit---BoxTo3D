@@ -1,11 +1,14 @@
 # P03：驗「框選3D 對照圖紙」最近一次執行的結果。讀 last-run.json（mode＝compare_sheet），其餘全部自己從模型讀、自己算：
 # 每層預期 Z 依樓層名稱讀 ProjectElevation（該層−外擴 到 上一層＋外擴，最高層用最高樓層＋10 m 不加外擴），不讀外掛算好的 z；
 # 預期 u/v 由拖框兩點投影到平面方向；同一組的 3D 視圖用 Extensible Storage 的組別標記找（Schema.Lookup），不靠視圖名稱。
-# 只取自 last-run 的：拖框兩點、選的樓層名稱、外擴、group_id（這些是使用者的輸入或這次執行的識別）。
+# 只取自 last-run 的：拖框兩點、選的樓層名稱、外擴、group_id、圖紙編號（這些是使用者的輸入或這次執行的識別）；
+# 取代模式另取被取代那組的 group_id 與它和下面各組「取代前」的上下緣（取代後模型裡已經量不到）。
+# 每張新 3D 另驗：沒有視圖樣板、比例 1:100、基準與範圍類別已隱藏；圖紙另驗帶 role＝sheet 的圖紙標記。
 # 每跑一次在輸出檔的 runs 尾端追加一筆。
 import clr
 import json
 import os
+import re
 import sys
 import traceback
 from datetime import datetime
@@ -26,6 +29,9 @@ TOL_MM = 1.0
 SHEET_TOL_MM = 0.5
 UNLIMITED_MARGIN_MM = 10000.0
 KEEP_RUNS = 30
+VIEW_SCALE = 100
+# 對照 3D 要隱藏的類別（模型裡沒有這個類別的略過）
+HIDDEN_BICS = ['OST_Levels', 'OST_Grids', 'OST_VolumeOfInterest', 'OST_CLines', 'OST_SectionBox']
 
 
 def mm(ft):
@@ -101,6 +107,18 @@ def box_mm(vp):
     return [mm(o.MinimumPoint.X), mm(o.MinimumPoint.Y), mm(o.MaximumPoint.X), mm(o.MaximumPoint.Y)]
 
 
+def hidden_check(doc, v):
+    # 回傳沒隱藏的類別名稱
+    missing = []
+    for name in HIDDEN_BICS:
+        cat = Category.GetCategory(doc, getattr(BuiltInCategory, name))
+        if cat is None:
+            continue
+        if not v.GetCategoryHidden(cat.Id):
+            missing.append(name)
+    return missing
+
+
 def overlaps(a, b):
     t = SHEET_TOL_MM
     return a[0] < b[2] - t and b[0] < a[2] - t and a[1] < b[3] - t and b[1] < a[3] - t
@@ -114,7 +132,9 @@ try:
         lr = json.load(f)
     entry['last_run'] = dict((k, lr.get(k)) for k in (
         'time', 'result', 'mode', 'plan', 'plan_type', 'picked_min_mm', 'picked_max_mm', 'frame_flipped',
-        'offset_mm', 'group_id', 'group_index', 'sheet_number', 'sheet_created', 'levels', 'error'))
+        'offset_mm', 'group_id', 'group_index', 'sheet_number', 'sheet_created', 'sheet_choice', 'sheet_mark_added',
+        'group_action', 'replaced_group_id', 'replaced_group_index', 'replaced_top_mm', 'replaced_bottom_mm',
+        'below_groups', 'shift_mm', 'levels', 'error'))
 
     checks = {}
     if lr.get('result') != 'ok' or lr.get('mode') != 'compare_sheet':
@@ -188,7 +208,11 @@ try:
             act_v = [min(dot(p, up) for p in pts), max(dot(p, up) for p in pts)]
             act_z = [min(p[2] for p in pts), max(p[2] for p in pts)]
             exp = expected.get(m['level'])
+            not_hidden = hidden_check(doc, v)
             actual.append({
+                'template_invalid': v.ViewTemplateId.Equals(ElementId.InvalidElementId),
+                'scale': v.Scale,
+                'not_hidden': not_hidden,
                 'view': v.Name, 'level': m['level'], 'section_box_active': v.IsSectionBoxActive,
                 'u_mm': [round(x, 1) for x in act_u], 'v_mm': [round(x, 1) for x in act_v], 'z_mm': [round(x, 1) for x in act_z],
                 'uv_ok': all(near(e, r) for e, r in zip(exp_u + exp_v, act_u + act_v)),
@@ -204,12 +228,22 @@ try:
         checks['basis_z_up'] = len(actual) > 0 and all(x['basis_z_up'] for x in actual)
         checks['box_aligned_with_plan'] = len(actual) > 0 and all(x['aligned'] for x in actual)
         checks['section_box_active'] = len(actual) > 0 and all(x['section_box_active'] for x in actual)
+        checks['no_view_template'] = len(actual) > 0 and all(x['template_invalid'] for x in actual)
+        checks['scale_100'] = len(actual) > 0 and all(x['scale'] == VIEW_SCALE for x in actual)
+        checks['categories_hidden'] = len(actual) > 0 and all(not x['not_hidden'] for x in actual)
 
-        # 4. 圖紙：BXT-使用者，每張都有視埠、同組同一列且依高程由左到右、所有視埠互不重疊、組標題在
-        exp_number = 'BXT-' + clean(doc.Application.Username) if clean(doc.Application.Username) else 'BXT'
-        sheets = [s for s in FilteredElementCollector(doc).OfClass(ViewSheet) if not s.IsPlaceholder and s.SheetNumber == exp_number]
-        checks['sheet_found'] = len(sheets) == 1 and lr.get('sheet_number') == exp_number
-        entry['sheet'] = {'expected_number': exp_number, 'found': len(sheets)}
+        # 4. 圖紙：BXT-使用者（第 2 張起 -2、-3…）且帶圖紙標記，每張都有視埠、同組同一列且依高程由左到右、
+        #    所有視埠互不重疊、組標題在
+        user = clean(doc.Application.Username)
+        exp_pattern = '^' + re.escape('BXT-' + user if user else 'BXT') + '(-[0-9]+)?$'
+        number = lr.get('sheet_number') or ''
+        sheets = [s for s in FilteredElementCollector(doc).OfClass(ViewSheet) if not s.IsPlaceholder and s.SheetNumber == number]
+        checks['sheet_found'] = len(sheets) == 1 and re.match(exp_pattern, number) is not None
+        entry['sheet'] = {'number': number, 'expected_pattern': exp_pattern, 'found': len(sheets)}
+        sheet_mark = read_mark(sheets[0], schema) if sheets else None
+        checks['sheet_marked'] = sheet_mark is not None and sheet_mark['role'] == 'sheet' and sheet_mark['group_id'] == ''
+        entry['sheet']['sheet_mark'] = sheet_mark
+        replace = lr.get('group_action') == 'replace'
         if sheets:
             sheet = sheets[0]
             vps = [doc.GetElement(i) for i in sheet.GetAllViewports()]
@@ -231,20 +265,67 @@ try:
             entry['sheet']['group_viewports_mm'] = [{'level': n, 'box': r} for n, r in ordered]
             entry['sheet']['overlapping_pairs'] = pairs
             titles = []
+            title_tops = {}
             for n in FilteredElementCollector(doc, sheet.Id).OfClass(TextNote):
                 m = read_mark(n, schema)
-                if m is not None and m['group_id'] == group_id and m['role'] == 'title':
+                if m is None or m['role'] != 'title':
+                    continue
+                title_tops.setdefault(m['group_id'], []).append(mm(n.Coord.Y))
+                if m['group_id'] == group_id:
                     titles.append(n.Text)
             checks['title_found'] = len(titles) == 1
             entry['sheet']['titles'] = titles
+
+            if replace:
+                # 5. 取代：舊組的視圖與標題都不在、組序號沿用、新組在舊組頂端、下面各組與新組的距離和自己的高度都沒變
+                old_id = lr.get('replaced_group_id')
+                leftovers = []
+                for cls in (View3D, TextNote):
+                    for e in FilteredElementCollector(doc).OfClass(cls):
+                        m = read_mark(e, schema)
+                        if m is not None and m['group_id'] == old_id:
+                            leftovers.append(e.Name if cls is View3D else e.Text)
+                checks['old_group_gone'] = bool(old_id) and old_id != group_id and not leftovers
+                checks['group_index_kept'] = str(lr.get('group_index')) == str(lr.get('replaced_group_index'))
+                new_top = (title_tops.get(group_id) or [None])[0]
+                checks['at_original_top'] = near(new_top, lr.get('replaced_top_mm'))
+                vp_by_group = {}
+                for vp in vps:
+                    m = read_mark(doc.GetElement(vp.ViewId), schema)
+                    if m is not None and m['role'] == 'view':
+                        vp_by_group.setdefault(m['group_id'], []).append(outline_mm(vp))
+                new_rects = vp_by_group.get(group_id) or []
+                new_bottom = min(r[1] for r in new_rects) if new_rects else None
+                below = []
+                for bg in lr.get('below_groups') or []:
+                    rects = vp_by_group.get(bg['group_id']) or []
+                    tops = title_tops.get(bg['group_id']) or []
+                    top = max(tops) if tops else (max(r[3] for r in rects) if rects else None)
+                    bottom = min(r[1] for r in rects) if rects else top
+                    gap_before = float(lr['replaced_bottom_mm']) - float(bg['top_before_mm'])
+                    height_before = float(bg['top_before_mm']) - float(bg['bottom_before_mm'])
+                    ok = (top is not None and new_bottom is not None and near(new_bottom - top, gap_before)
+                          and near(top - bottom, height_before))
+                    below.append({'group_id': bg['group_id'], 'top_mm': top, 'bottom_mm': bottom,
+                                  'gap_before_mm': round(gap_before, 1),
+                                  'gap_now_mm': round(new_bottom - top, 1) if top is not None and new_bottom is not None else None,
+                                  'ok': ok})
+                checks['below_gaps_kept'] = all(x['ok'] for x in below)
+                entry['replace'] = {'leftovers': leftovers, 'new_top_mm': new_top, 'new_bottom_mm': new_bottom, 'below': below}
         else:
             for k in ('all_on_sheet', 'same_row', 'left_to_right_by_elevation', 'no_overlap', 'title_found'):
                 checks[k] = False
+            if replace:
+                for k in ('old_group_gone', 'group_index_kept', 'at_original_top', 'below_gaps_kept'):
+                    checks[k] = False
 
         keys = ['levels_found', 'top_level_matches', 'schema_found', 'view_count_matches', 'views_match_levels',
                 'marks_consistent', 'uv_matches', 'uv_identical', 'z_matches', 'basis_z_up', 'box_aligned_with_plan',
-                'section_box_active', 'sheet_found', 'all_on_sheet', 'same_row', 'left_to_right_by_elevation',
+                'section_box_active', 'no_view_template', 'scale_100', 'categories_hidden',
+                'sheet_found', 'sheet_marked', 'all_on_sheet', 'same_row', 'left_to_right_by_elevation',
                 'no_overlap', 'title_found']
+        if replace:
+            keys += ['old_group_gone', 'group_index_kept', 'at_original_top', 'below_gaps_kept']
         checks['all_pass'] = all(checks[k] for k in keys)
     entry['checks'] = checks
 except Exception:

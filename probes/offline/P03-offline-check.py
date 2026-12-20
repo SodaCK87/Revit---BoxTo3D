@@ -2,7 +2,8 @@
 """離線跑 P03：用假的 Revit 型別頂替 clr／RevitAPI／Extensible Storage，抓 Python 執行期錯誤並做陽性對照。
 
 用法：python -X utf8 probes/offline/P03-offline-check.py     （全部 OK 才 rc=0）
-假型別只模擬 P03 用到的成員；樓層高程取自 Snowdon Towers Sample HVAC.rvt，圖紙排版照外掛的 SheetLayout（框 100×80 mm、標題在框下 8 mm）。
+假型別只模擬 P03 用到的成員；樓層高程取自範例模型，圖紙排版照外掛的 SheetLayout（框寬 100 mm、預設高 80 mm、標題在框下 8 mm）。
+取代模式：照外掛應有的結果造出「舊的第 2 組被新組取代、下面第 3 組跟著移」的圖紙，再逐項弄壞。
 """
 import copy
 import json
@@ -108,6 +109,11 @@ class ViewPlan(Elem):
         self.RightDirection, self.UpDirection = XYZ(*right), XYZ(*up)
 
 
+HIDDEN = ['OST_Levels', 'OST_Grids', 'OST_VolumeOfInterest', 'OST_CLines', 'OST_SectionBox']
+CAT_IDS = dict((n, EId()) for n in HIDDEN)
+INVALID = EId(-1)
+
+
 class View3D(Elem):
     IsTemplate = False
     IsSectionBoxActive = True
@@ -115,8 +121,14 @@ class View3D(Elem):
     def __init__(self, name, bb):
         super().__init__()
         self.Name, self._bb = name, bb
+        self.ViewTemplateId = INVALID
+        self.Scale = 100
+        self.hidden = set(HIDDEN)
 
     def GetSectionBox(self): return self._bb
+
+    def GetCategoryHidden(self, cid):
+        return any(CAT_IDS[n].Equals(cid) for n in self.hidden)
 
 
 class ViewSheet(Elem):
@@ -140,9 +152,10 @@ class Viewport(Elem):
 
 
 class TextNote(Elem):
-    def __init__(self, owner, text):
+    def __init__(self, owner, text, top_mm=0.0):
         super().__init__()
         self.OwnerViewId, self.Text = owner, text
+        self.Coord = XYZ(0, top_mm / FT, 0)
 
 
 class Doc:
@@ -176,6 +189,9 @@ def install(doc, schema_exists=True):
     db = types.ModuleType('Autodesk.Revit.DB')
     db.XYZ, db.Level, db.ViewPlan, db.View3D, db.ViewSheet, db.TextNote = XYZ, Level, ViewPlan, View3D, ViewSheet, TextNote
     db.FilteredElementCollector = FEC
+    db.ElementId = types.SimpleNamespace(InvalidElementId=INVALID)
+    db.BuiltInCategory = types.SimpleNamespace(**dict((n, n) for n in HIDDEN))
+    db.Category = types.SimpleNamespace(GetCategory=lambda d, bic: types.SimpleNamespace(Id=CAT_IDS[bic]))
     db.ViewType = types.SimpleNamespace(FloorPlan=1, CeilingPlan=2)
     db.UnitTypeId = types.SimpleNamespace(Millimeters='mm')
     db.UnitUtils = types.SimpleNamespace(ConvertFromInternalUnits=lambda v, u: v * FT)
@@ -202,9 +218,23 @@ def expected_z(name, off):
     return (el - off, max(ELEV.values()) + 10000), None, True
 
 
+def layout(groups):
+    """照外掛 SheetLayout 由上往下疊：回傳每組 (標題頂, 列頂, 最低緣)；組可帶第 4 個值＝框高。"""
+    top, out = 0.0, []
+    for g in groups:
+        h = g[3] if len(g) > 3 else 80
+        row_top = top - 6 - 5
+        bottom = row_top - h - 8
+        out.append((top, row_top, bottom))
+        top = bottom - 20
+    return out
+
+
 def build(*, user='ben', angle=0.0, vt=1, flip_view=False, picked=((-30000, 12000), (-27000, 9000)),
-          groups=(('g-1', 1, ['L2', 'L3']), ('g-2', 2, ['L3', 'L4', 'R2'])), offset_mm=500.0, mutate=None, lr_patch=None):
-    """照外掛應有的行為造出兩組（最後一組是這次執行），再交給 mutate 故意弄壞。"""
+          groups=(('g-1', 1, ['L2', 'L3']), ('g-2', 2, ['L3', 'L4', 'R2'])), offset_mm=500.0, mutate=None, lr_patch=None,
+          current=None, replaced=None, sheet_seq=1):
+    """照外掛應有的行為造出幾組（current 這組是這次執行，預設最後一組），再交給 mutate 故意弄壞。
+    replaced＝取代前的組清單（含被取代那組），給了就是取代模式：current 取代了它裡面同組序號的那組。"""
     levels = [Level(n, e) for n, e in ELEV.items()]
     a = math.radians(angle)
     right = (math.cos(a), math.sin(a), 0.0)
@@ -217,20 +247,23 @@ def build(*, user='ben', angle=0.0, vt=1, flip_view=False, picked=((-30000, 1200
     vs = sorted(p[0] * up[0] + p[1] * up[1] for p in picked)
     t = Transform(fx, up, (0, 0, 1))
 
-    sheet = ViewSheet('BXT-' + ''.join('_' if c in chr(92) + ':{}[]|;<>?`~' else c for c in user.strip()))
+    number = 'BXT-' + ''.join('_' if c in chr(92) + ':{}[]|;<>?`~' else c for c in user.strip())
+    sheet = ViewSheet(number if sheet_seq == 1 else '%s-%d' % (number, sheet_seq))
+    sheet.mark = dict(group_id='', group_index='', created='2026-12-20 14:05:00', creator=user, level='', offset_mm='', role='sheet')
     els = levels + [plan, sheet]
-    world = {'views': {}, 'notes': {}, 'sheet': sheet, 'plan': plan}
-    top = 0.0
-    lr_levels = []
-    for gid, gidx, names in groups:
-        note = TextNote(sheet.Id, '第 %d 組' % gidx)
+    world = {'views': {}, 'notes': {}, 'sheet': sheet, 'plan': plan, 'vps': {}}
+    current = current or groups[-1][0]
+    lr_levels_by_gid = {}
+    for g, (top, row_top, bottom) in zip(groups, layout(groups)):
+        gid, gidx, names = g[:3]
+        h = g[3] if len(g) > 3 else 80
+        note = TextNote(sheet.Id, '第 %d 組' % gidx, top)
         note.mark = dict(group_id=gid, group_index=str(gidx), created='2026-12-20 14:05:00', creator=user,
                          level='', offset_mm=repr(offset_mm), role='title')
         els.append(note)
         world['notes'][gid] = note
-        row_top = top - 6 - 5
         x = 0.0
-        lr_levels = []
+        lr_levels = lr_levels_by_gid.setdefault(gid, [])
         for n in names:
             (z0, z1), top_name, fb = expected_z(n, offset_mm)
             v = View3D('框選3D - %s - %d - %s' % (user, gidx, n),
@@ -239,16 +272,25 @@ def build(*, user='ben', angle=0.0, vt=1, flip_view=False, picked=((-30000, 1200
                           level=n, offset_mm=repr(offset_mm), role='view')
             els.append(v)
             world['views'][(gid, n)] = v
-            box = [x, row_top - 80, x + 100, row_top]
-            vp = Viewport(v.Id, box, [x, row_top - 88, x + 60, row_top - 80])
+            box = [x, row_top - h, x + 100, row_top]
+            vp = Viewport(v.Id, box, [x, row_top - h - 8, x + 60, row_top - h])
             sheet.vps.append(vp)
+            world['vps'][(gid, n)] = vp
             x += 110
             lr_levels.append({'level': n, 'view': v.Name, 'z_min_mm': z0, 'z_max_mm': z1, 'top_level': top_name, 'fallback': fb})
-        top = row_top - 88 - 20
-    gid, gidx, _ = groups[-1]
+    gid, gidx = next((g[0], g[1]) for g in groups if g[0] == current)
     lr = {'time': 'x', 'result': 'ok', 'mode': 'compare_sheet', 'plan': 'L3', 'plan_type': 'FloorPlan' if vt == 1 else 'CeilingPlan',
           'picked_min_mm': '(%s, %s, 5740.4)' % picked[0], 'picked_max_mm': '(%s, %s, 5740.4)' % picked[1],
-          'offset_mm': offset_mm, 'group_id': gid, 'group_index': gidx, 'sheet_number': sheet.SheetNumber, 'levels': lr_levels}
+          'offset_mm': offset_mm, 'group_id': gid, 'group_index': gidx, 'sheet_number': sheet.SheetNumber,
+          'group_action': 'append', 'levels': lr_levels_by_gid[gid]}
+    if replaced:
+        old = next(g for g in replaced if g[1] == gidx)
+        bands = dict((g[0], b) for g, b in zip(replaced, layout(replaced)))
+        old_top, _, old_bottom = bands[old[0]]
+        lr.update(group_action='replace', replaced_group_id=old[0], replaced_group_index=gidx,
+                  replaced_top_mm=old_top, replaced_bottom_mm=old_bottom,
+                  below_groups=[{'group_id': g[0], 'top_before_mm': bands[g[0]][0], 'bottom_before_mm': bands[g[0]][2]}
+                                for g in replaced if bands[g[0]][0] <= old_bottom])
     if lr_patch:
         lr_patch(lr)
     doc = Doc(els, user)
@@ -337,6 +379,59 @@ def sheet_number_wrong(w):
     w['sheet'].SheetNumber = 'BXT-someone'
 
 
+# ---- 取代模式：原本 g-1（高 80）、g-2（高 80）、g-3（高 80）；g-2 被 g-new 取代 ----
+OLD3 = (('g-1', 1, ['L2', 'L3'], 80), ('g-2', 2, ['L3', 'L4', 'R2'], 80), ('g-3', 3, ['R2'], 80))
+
+
+def replaced_kw(new_h, **kw):
+    groups = (OLD3[0], ('g-new', 2, ['L2', 'L4'], new_h), OLD3[2])
+    return dict(groups=groups, current='g-new', replaced=OLD3, **kw)
+
+
+def old_view_left(w):
+    # 舊組的一張 3D 沒刪
+    v = View3D('框選3D - ben - 2 - L3', w['views'][('g-new', 'L2')]._bb)
+    v.mark = dict(group_id='g-2', group_index='2', created='x', creator='ben', level='L3', offset_mm='500.0', role='view')
+    w['doc'].els.append(v)
+
+
+def old_title_left(w):
+    n = TextNote(w['sheet'].Id, '第 2 組（舊）', -500)
+    n.mark = dict(group_id='g-2', group_index='2', created='x', creator='ben', level='', offset_mm='500.0', role='title')
+    w['doc'].els.append(n)
+
+
+def below_not_moved(w):
+    # 新組比舊組高 40，第 3 組卻留在原位
+    dy = 40.0
+    vp = w['vps'][('g-3', 'R2')]
+    vp.box = [vp.box[0], vp.box[1] + dy, vp.box[2], vp.box[3] + dy]
+    vp.label = [vp.label[0], vp.label[1] + dy, vp.label[2], vp.label[3] + dy]
+    n = w['notes']['g-3']
+    n.Coord = XYZ(0, n.Coord.Y + dy / FT, 0)
+
+
+def new_not_at_top(w):
+    n = w['notes']['g-new']
+    n.Coord = XYZ(0, n.Coord.Y - 30 / FT, 0)
+
+
+def level_not_hidden(w):
+    w['views'][('g-new', 'L4')].hidden.discard('OST_Levels')
+
+
+def template_kept(w):
+    w['views'][('g-2', 'L4')].ViewTemplateId = EId(55)
+
+
+def scale_wrong(w):
+    w['views'][('g-2', 'L3')].Scale = 50
+
+
+def sheet_unmarked(w):
+    w['sheet'].mark = None
+
+
 def lr_z_garbage(lr):
     for x in lr['levels']:
         x['z_min_mm'], x['z_max_mm'] = 0.0, 1.0
@@ -365,6 +460,18 @@ CASES = [
     ('對照_組標題標成別組', dict(mutate=title_other_group), False),
     ('對照_圖紙編號不對', dict(mutate=sheet_number_wrong), False),
     ('對照_紀錄的上一層名稱錯', dict(lr_patch=lr_top_wrong), False),
+    ('正確_第2張圖紙', dict(sheet_seq=2), True),
+    ('對照_3D還套著樣板', dict(mutate=template_kept), False),
+    ('對照_比例不是100', dict(mutate=scale_wrong), False),
+    ('對照_圖紙沒有圖紙標記', dict(mutate=sheet_unmarked), False),
+    ('正確_取代_新組較高下面往下', replaced_kw(120), True),
+    ('正確_取代_新組較矮下面往上', replaced_kw(40), True),
+    ('正確_取代_一樣高', replaced_kw(80), True),
+    ('對照_取代_舊組3D沒刪', replaced_kw(120, mutate=old_view_left), False),
+    ('對照_取代_舊組標題沒刪', replaced_kw(120, mutate=old_title_left), False),
+    ('對照_取代_下面的組沒移而重疊', replaced_kw(120, mutate=below_not_moved), False),
+    ('對照_取代_新組不在原列頂端', replaced_kw(120, mutate=new_not_at_top), False),
+    ('對照_取代_樓層類別沒隱藏', replaced_kw(120, mutate=level_not_hidden), False),
 ]
 
 bad = 0
@@ -386,6 +493,15 @@ SPECIFIC = [
     ('對照_視埠壓到上一組', dict(mutate=overlap_prev_group), 'no_overlap'),
     ('對照_同組順序錯', dict(mutate=order_wrong), 'left_to_right_by_elevation'),
     ('對照_標記group_id不符', dict(mutate=mark_group_wrong), 'view_count_matches'),
+    ('對照_3D還套著樣板', dict(mutate=template_kept), 'no_view_template'),
+    ('對照_比例不是100', dict(mutate=scale_wrong), 'scale_100'),
+    ('對照_圖紙沒有圖紙標記', dict(mutate=sheet_unmarked), 'sheet_marked'),
+    ('對照_取代_舊組3D沒刪', replaced_kw(120, mutate=old_view_left), 'old_group_gone'),
+    ('對照_取代_舊組標題沒刪', replaced_kw(120, mutate=old_title_left), 'old_group_gone'),
+    ('對照_取代_下面的組沒移而重疊_組距', replaced_kw(120, mutate=below_not_moved), 'below_gaps_kept'),
+    ('對照_取代_下面的組沒移而重疊_重疊', replaced_kw(120, mutate=below_not_moved), 'no_overlap'),
+    ('對照_取代_新組不在原列頂端', replaced_kw(120, mutate=new_not_at_top), 'at_original_top'),
+    ('對照_取代_樓層類別沒隱藏', replaced_kw(120, mutate=level_not_hidden), 'categories_hidden'),
 ]
 for name, kw, key in SPECIFIC:
     e = run(build(**kw))

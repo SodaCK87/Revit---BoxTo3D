@@ -106,6 +106,31 @@ namespace BoxTo3D.Core
         }
     }
 
+    /// <summary>圖紙上一組佔的上下範圍：Top＝組標題的插入點 Y（沒有標題時取視埠最高處），Bottom＝視埠（含視埠標題）最低處。</summary>
+    public sealed class GroupBand
+    {
+        public string Key { get; }
+        public double Top { get; }
+        public double Bottom { get; }
+
+        public GroupBand(string key, double top, double bottom)
+        {
+            Key = key ?? string.Empty;
+            Top = Math.Max(top, bottom);
+            Bottom = Math.Min(top, bottom);
+        }
+
+        /// <summary>由組標題插入點與各視埠外框算；兩者都沒有回 null。</summary>
+        public static GroupBand From(string key, double? titleTop, IEnumerable<SheetRect> viewportRects)
+        {
+            var rects = (viewportRects ?? Enumerable.Empty<SheetRect>()).ToList();
+            if (rects.Count == 0)
+                return titleTop.HasValue ? new GroupBand(key, titleTop.Value, titleTop.Value) : null;
+            double top = titleTop ?? rects.Max(r => r.MaxY);
+            return new GroupBand(key, Math.Max(top, rects.Max(r => r.MaxY)), rects.Min(r => r.MinY));
+        }
+    }
+
     /// <summary>
     /// 對照圖紙的排版：一組一列、一層一欄（呼叫端照高程由低到高給），標題在列的上方靠左，
     /// 新的一組放在圖紙上既有東西的最低緣再往下 GroupGap。各視埠頂端對齊同一條線。
@@ -144,6 +169,27 @@ namespace BoxTo3D.Core
             }
             double bottom = rects.Count == 0 ? groupTop - titleHeight : rects.Min(r => r.MinY);
             return new GroupPlacement(new SheetPoint(s.Left, groupTop), centers, rects, bottom);
+        }
+
+        /// <summary>
+        /// 取代某一組後，它下面的各組要移的 Y 距離：新組放在舊組的頂端，新組最低緣與舊組最低緣的差。
+        /// 新組比較高時是負的（往下移），比較矮時是正的（往上移），下面各組與它之間、彼此之間的距離都不變。
+        /// </summary>
+        public static double ReplaceShift(double oldBottom, double newBottom) => newBottom - oldBottom;
+
+        /// <summary>
+        /// 被取代那組下面的組：整組頂端不高於舊組最低緣。左右並排、上下有重疊的組不算（不去動它）。
+        /// 依頂端由高到低回傳。
+        /// </summary>
+        public static List<GroupBand> Below(IEnumerable<GroupBand> others, GroupBand replaced, double tolerance = 1e-6)
+        {
+            if (replaced == null)
+                throw new ArgumentNullException(nameof(replaced));
+            return (others ?? Enumerable.Empty<GroupBand>())
+                .Where(b => b != null && !string.Equals(b.Key, replaced.Key, StringComparison.Ordinal)
+                    && b.Top <= replaced.Bottom + tolerance)
+                .OrderByDescending(b => b.Top)
+                .ToList();
         }
     }
 }

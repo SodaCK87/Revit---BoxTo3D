@@ -51,6 +51,29 @@ namespace BoxTo3D.Core
             return user.Length == 0 ? SheetNamePrefix : SheetNamePrefix + " - " + user;
         }
 
+        /// <summary>第 1 張是「BXT-使用者」，第 2 張起「BXT-使用者-2」「-3」…</summary>
+        public static string SheetNumber(string userName, int seq) =>
+            seq <= 1 ? SheetNumber(userName) : SheetNumber(userName) + "-" + seq.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>第 1 張是「框選對照 - 使用者」，第 2 張起後面帶「 - 2」「 - 3」…，與編號的序號一致。</summary>
+        public static string SheetName(string userName, int seq) =>
+            seq <= 1 ? SheetName(userName) : SheetName(userName) + " - " + seq.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>新圖紙的序號：從 1 起第一個編號沒被佔用的；比對不分大小寫，寧可跳過也不撞號讓整組回滾。</summary>
+        public static int NextSheetSeq(string userName, IEnumerable<string> existingNumbers)
+        {
+            var taken = new HashSet<string>(
+                (existingNumbers ?? Enumerable.Empty<string>()).Where(n => n != null), StringComparer.OrdinalIgnoreCase);
+            int seq = 1;
+            while (taken.Contains(SheetNumber(userName, seq)))
+                seq++;
+            return seq;
+        }
+
+        /// <summary>下拉清單顯示的「編號　名稱」。</summary>
+        public static string SheetDisplay(string number, string name) =>
+            (number ?? string.Empty) + "　" + (name ?? string.Empty);
+
         /// <summary>例：「第 3 組　12/20 14:05　B1、1F、2F」，樓層由低到高。</summary>
         public static string GroupTitle(int groupIndex, DateTime time, IEnumerable<string> levelNames) =>
             "第 " + groupIndex.ToString(CultureInfo.InvariantCulture) + " 組　"

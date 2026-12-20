@@ -7,14 +7,16 @@ using System.Text;
 
 namespace BoxTo3D.Core
 {
-    /// <summary>對照圖紙對話框上次的選擇：樓層名稱集合與外擴（公分）。</summary>
+    /// <summary>對照圖紙對話框上次的選擇：樓層名稱集合、外擴（公分）與放到哪張圖紙（圖紙編號，沒有時為 null）。</summary>
     public sealed class CompareSheetSettings
     {
         public IReadOnlyList<string> Levels { get; }
         public double OffsetCm { get; }
+        public string Sheet { get; }
 
-        public CompareSheetSettings(IEnumerable<string> levels, double offsetCm)
+        public CompareSheetSettings(IEnumerable<string> levels, double offsetCm, string sheet = null)
         {
+            Sheet = string.IsNullOrWhiteSpace(sheet) ? null : sheet.Trim();
             Levels = (levels ?? Enumerable.Empty<string>())
                 .Where(n => !string.IsNullOrWhiteSpace(n))
                 .Distinct(StringComparer.Ordinal)
@@ -39,6 +41,7 @@ namespace BoxTo3D.Core
         {
             var levels = new List<string>();
             double offset = LevelRangeSettings.DefaultOffsetCm;
+            string sheet = null;
             foreach (var raw in (text ?? string.Empty).Split('\n'))
             {
                 var line = raw.Trim();
@@ -57,9 +60,12 @@ namespace BoxTo3D.Core
                             && LevelRangeSettings.IsValidOffset(cm))
                             offset = cm;
                         break;
+                    case "sheet":
+                        sheet = value;
+                        break;
                 }
             }
-            return new CompareSheetSettings(levels, offset);
+            return new CompareSheetSettings(levels, offset, sheet);
         }
 
         public static string Format(CompareSheetSettings s)
@@ -68,6 +74,8 @@ namespace BoxTo3D.Core
             foreach (var name in s.Levels)
                 sb.Append("level=").Append(OneLine(name)).Append('\n');
             sb.Append("offset_cm=").Append(s.OffsetCm.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
+            if (s.Sheet != null)
+                sb.Append("sheet=").Append(OneLine(s.Sheet)).Append('\n');
             return sb.ToString();
         }
 
@@ -113,6 +121,20 @@ namespace BoxTo3D.Core
             if (found.Count == 0)
                 found.Add(Math.Max(0, Math.Min(sortedNames.Count - 1, fallbackIndex)));
             return found;
+        }
+
+        /// <summary>
+        /// 下拉清單的預設：記得的圖紙編號在清單裡就選它；找不到或沒記錄選第一張；
+        /// 一張對照圖紙都沒有時回 0，也就是排在最後的「新增一張圖紙」。比對不分大小寫（Revit 圖紙編號不分）。
+        /// </summary>
+        public static int ResolveSheet(string remembered, IReadOnlyList<string> sheetNumbers)
+        {
+            if (sheetNumbers == null || sheetNumbers.Count == 0 || string.IsNullOrWhiteSpace(remembered))
+                return 0;
+            for (int i = 0; i < sheetNumbers.Count; i++)
+                if (string.Equals(sheetNumbers[i], remembered.Trim(), StringComparison.OrdinalIgnoreCase))
+                    return i;
+            return 0;
         }
 
         private static string OneLine(string v) => (v ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ');

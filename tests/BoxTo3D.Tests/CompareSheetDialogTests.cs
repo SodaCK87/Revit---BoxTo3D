@@ -21,6 +21,22 @@ namespace BoxTo3D.Tests
             new LevelEntry("R2 屋突層很長的樓層名稱", 17932.4),
         };
 
+        // 第一張有兩組（序號故意倒著給，清單要依序號排）、第二張沒有組
+        private static readonly List<SheetTarget> Sheets = new List<SheetTarget>
+        {
+            new SheetTarget("BXT-ben", "框選對照 - ben", CompareGroups.Summarize(new[]
+            {
+                new GroupMarkData("g-2", 2, "2026-12-20 10:27:00", "ben", "L4", 500, GroupMarkData.RoleView),
+                new GroupMarkData("g-2", 2, "2026-12-20 10:27:00", "ben", "L2", 500, GroupMarkData.RoleView),
+                new GroupMarkData("g-2", 2, "2026-12-20 10:27:00", "ben", "", 500, GroupMarkData.RoleTitle),
+                new GroupMarkData("g-1", 1, "2026-12-20 09:05:00", "ben", "R2 屋突層很長的樓層名稱", 500, GroupMarkData.RoleView),
+            }, n => Levels.FindIndex(l => l.Name == n))),
+            new SheetTarget("BXT-ben-2", "框選對照 - ben - 2", new List<GroupSummary>()),
+        };
+
+        private static CompareSheetDialog WithSheets(int sheetIndex) =>
+            new CompareSheetDialog(Levels, new[] { 1 }, 50, Sheets, sheetIndex);
+
         [Test]
         public void 預選與外擴帶入_清單顯示名稱與公尺()
         {
@@ -108,14 +124,16 @@ namespace BoxTo3D.Tests
         }
 
         [Test]
-        public void 控制項都在ClientSize內且互不重疊([Values(false, true)] bool invalidState)
+        public void 控制項都在ClientSize內且互不重疊([Values(false, true)] bool invalidState, [Values(false, true)] bool withSheets)
         {
-            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50);
+            using var d = withSheets ? WithSheets(0) : new CompareSheetDialog(Levels, new[] { 1 }, 50);
             if (invalidState)
                 d.LevelList.ClearSelected();
+            if (withSheets)
+                d.ReplaceRadio.Checked = true;
             var client = new Rectangle(Point.Empty, d.ClientSize);
             var controls = d.Controls.Cast<Control>().ToList();
-            Assert.That(controls.Count, Is.EqualTo(10));
+            Assert.That(controls.Count, Is.EqualTo(16));
             foreach (var c in controls)
                 Assert.That(client.Contains(c.Bounds), Is.True, $"{c.GetType().Name}「{c.Text}」{c.Bounds} 超出 {d.ClientSize}");
             for (int i = 0; i < controls.Count; i++)
@@ -128,7 +146,7 @@ namespace BoxTo3D.Tests
         public void 標籤與按鈕的字不被截()
         {
             using var d = new CompareSheetDialog(Levels, new int[0], 50);
-            var labels = new[] { d.DescriptionLabel, d.HelpLabel, d.LevelsLabel, d.OffsetLabel, d.UnitLabel, d.HintLabel };
+            var labels = new[] { d.DescriptionLabel, d.HelpLabel, d.LevelsLabel, d.OffsetLabel, d.UnitLabel, d.SheetLabel, d.ActionLabel, d.HintLabel };
             foreach (var l in labels)
             {
                 var need = TextRenderer.MeasureText(l.Text, l.Font);
@@ -165,12 +183,123 @@ namespace BoxTo3D.Tests
         [Test]
         public void 畫面不出現技術字()
         {
-            using var d = new CompareSheetDialog(Levels, new int[0], 50);
+            using var d = WithSheets(0);
             var texts = d.Controls.Cast<Control>().Select(c => c.Text).Concat(new[] { d.Text })
-                .Concat(d.LevelList.Items.Cast<string>());
+                .Concat(d.LevelList.Items.Cast<string>())
+                .Concat(d.SheetCombo.Items.Cast<object>().Select(d.SheetCombo.GetItemText))
+                .Concat(d.GroupCombo.Items.Cast<object>().Select(d.GroupCombo.GetItemText));
             foreach (var t in texts)
-                foreach (var bad in new[] { "Elevation", "mm", "ProjectElevation", "Level", "View3D", "Viewport", "MultiExtended" })
+                foreach (var bad in new[] { "Elevation", "mm", "ProjectElevation", "Level", "View3D", "Viewport", "MultiExtended",
+                    "group_id", "g-1", "g-2", "ViewSheet", "role", "sheet" })
                     Assert.That(t, Does.Not.Contain(bad));
+        }
+
+        [Test]
+        public void 圖紙清單_外掛的圖紙加最後一項新增_預設照傳入索引()
+        {
+            using var d = WithSheets(1);
+            var items = d.SheetCombo.Items.Cast<object>().Select(d.SheetCombo.GetItemText).ToList();
+            Assert.That(items, Is.EqualTo(new[] { "BXT-ben　框選對照 - ben", "BXT-ben-2　框選對照 - ben - 2", "新增一張圖紙" }));
+            Assert.That(d.SelectedSheetIndex, Is.EqualTo(1));
+            Assert.That(d.NewGroupRadio.Checked, Is.True, "預設新增一組");
+        }
+
+        [Test]
+        public void 沒有任何對照圖紙_只有新增一張_取代停用()
+        {
+            using var d = new CompareSheetDialog(Levels, new[] { 1 }, 50, new List<SheetTarget>(), 0);
+            Assert.That(d.SheetCombo.Items.Count, Is.EqualTo(1));
+            Assert.That(d.SelectedSheetIndex, Is.EqualTo(-1));
+            Assert.That(d.ReplaceRadio.Enabled, Is.False);
+            Assert.That(d.GroupCombo.Enabled, Is.False);
+        }
+
+        [Test]
+        public void 預設索引超出範圍_用第一張()
+        {
+            using var d = WithSheets(9);
+            Assert.That(d.SelectedSheetIndex, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void 組清單依組序號排_顯示序號時間與樓層()
+        {
+            using var d = WithSheets(0);
+            var items = d.GroupCombo.Items.Cast<object>().Select(d.GroupCombo.GetItemText).ToList();
+            Assert.That(items, Is.EqualTo(new[] { "第 1 組　12/20 09:05　R2 屋突層很長的樓層名稱", "第 2 組　12/20 10:27　L2、L4" }));
+            Assert.That(d.ReplaceRadio.Enabled, Is.True);
+            Assert.That(d.GroupCombo.Enabled, Is.False, "還沒選取代時組清單不能選");
+            d.ReplaceRadio.Checked = true;
+            Assert.That(d.GroupCombo.Enabled, Is.True);
+            Assert.That(d.GroupCombo.SelectedIndex, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void 換到沒有組的圖紙或新增圖紙_取代停用並退回新增一組_換回來組清單跟著換()
+        {
+            using var d = WithSheets(0);
+            d.ReplaceRadio.Checked = true;
+            d.SheetCombo.SelectedIndex = 1;
+            Assert.That(d.GroupCombo.Items.Count, Is.EqualTo(0));
+            Assert.That(d.ReplaceRadio.Enabled, Is.False);
+            Assert.That(d.NewGroupRadio.Checked, Is.True);
+            Assert.That(d.GroupCombo.Enabled, Is.False);
+
+            d.SheetCombo.SelectedIndex = 0;
+            Assert.That(d.GroupCombo.Items.Count, Is.EqualTo(2));
+            Assert.That(d.ReplaceRadio.Enabled, Is.True);
+
+            d.SheetCombo.SelectedIndex = 2;
+            Assert.That(d.SelectedSheetIndex, Is.EqualTo(-1));
+            Assert.That(d.ReplaceRadio.Enabled, Is.False);
+            Assert.That(d.GroupCombo.Items.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void 按確定_帶回圖紙與要取代的組()
+        {
+            using var d = WithSheets(0);
+            d.ReplaceRadio.Checked = true;
+            d.GroupCombo.SelectedIndex = 1;
+            d.Accept();
+            Assert.That(d.Choice.SheetIndex, Is.EqualTo(0));
+            Assert.That(d.Choice.ReplaceGroupId, Is.EqualTo("g-2"));
+            Assert.That(d.Choice.IsReplace, Is.True);
+        }
+
+        [Test]
+        public void 按確定_新增一組時不帶組_新增圖紙時索引是負一()
+        {
+            using (var d = WithSheets(0))
+            {
+                d.Accept();
+                Assert.That((d.Choice.SheetIndex, d.Choice.ReplaceGroupId), Is.EqualTo((0, (string)null)));
+            }
+            using (var d = WithSheets(2))
+            {
+                d.Accept();
+                Assert.That(d.Choice.IsNewSheet, Is.True);
+                Assert.That(d.Choice.ReplaceGroupId, Is.Null);
+            }
+        }
+
+        [Test]
+        public void 單選鈕與下拉清單的字不被截()
+        {
+            using var d = WithSheets(0);
+            foreach (var r in new[] { d.NewGroupRadio, d.ReplaceRadio })
+                Assert.That(r.Width, Is.GreaterThanOrEqualTo(TextRenderer.MeasureText(r.Text, r.Font).Width + 16), r.Text);
+            int btn = SystemInformation.VerticalScrollBarWidth;
+            foreach (var c in new[] { d.SheetCombo, d.GroupCombo })
+            {
+                int widest = Sheets.SelectMany(s => s.Groups).Select(g => g.Display)
+                    .Concat(d.SheetCombo.Items.Cast<object>().Select(d.SheetCombo.GetItemText))
+                    .Where(t => c == d.SheetCombo ? !t.StartsWith("第") : t.StartsWith("第"))
+                    .Max(t => TextRenderer.MeasureText(t, c.Font).Width);
+                Assert.That(c.Width - btn - 4, Is.GreaterThanOrEqualTo(widest), c.Name);
+                Assert.That(c.ItemHeight, Is.GreaterThanOrEqualTo(TextRenderer.MeasureText("樓", c.Font).Height));
+                Assert.That(c.DrawMode, Is.EqualTo(DrawMode.OwnerDrawFixed), "系統預設選取色不是識別色");
+            }
         }
     }
 }

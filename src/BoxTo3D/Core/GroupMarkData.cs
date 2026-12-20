@@ -13,6 +13,14 @@ namespace BoxTo3D.Core
         public const string RoleView = "view";
         public const string RoleTitle = "title";
 
+        /// <summary>寫在對照圖紙本身：認得出是外掛建的圖紙。組別欄位留空字串。</summary>
+        public const string RoleSheet = "sheet";
+
+        public bool IsSheet => Role == RoleSheet;
+
+        public static GroupMarkData ForSheet(string creator, string created) =>
+            new GroupMarkData(string.Empty, 0, created, creator, string.Empty, 0, RoleSheet);
+
         // 欄位名稱同時是 Extensible Storage 的 field 名稱，只能英數與底線
         public const string FieldGroupId = "group_id";
         public const string FieldGroupIndex = "group_index";
@@ -52,19 +60,21 @@ namespace BoxTo3D.Core
         public Dictionary<string, string> ToFields() => new Dictionary<string, string>
         {
             [FieldGroupId] = GroupId,
-            [FieldGroupIndex] = GroupIndex.ToString(CultureInfo.InvariantCulture),
+            [FieldGroupIndex] = IsSheet ? string.Empty : GroupIndex.ToString(CultureInfo.InvariantCulture),
             [FieldCreated] = Created,
             [FieldCreator] = Creator,
             [FieldLevel] = Level,
-            [FieldOffsetMm] = OffsetMm.ToString("R", CultureInfo.InvariantCulture),
+            [FieldOffsetMm] = IsSheet ? string.Empty : OffsetMm.ToString("R", CultureInfo.InvariantCulture),
             [FieldRole] = Role,
         };
 
-        /// <summary>讀回；沒有 group_id 或組序號不是整數時回 null（別人改壞的或不是我們的）。</summary>
+        /// <summary>讀回；圖紙標記照收，其餘沒有 group_id 或組序號不是整數時回 null（別人改壞的或不是我們的）。</summary>
         public static GroupMarkData FromFields(Func<string, string> get)
         {
             if (get == null)
                 throw new ArgumentNullException(nameof(get));
+            if (get(FieldRole) == RoleSheet)
+                return ForSheet(get(FieldCreator), get(FieldCreated));
             var id = get(FieldGroupId);
             if (string.IsNullOrEmpty(id))
                 return null;
