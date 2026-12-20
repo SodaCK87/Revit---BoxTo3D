@@ -26,8 +26,10 @@
 2. 在 repo 根目錄執行：
 
    ```powershell
-   powershell -NoProfile -File tools\Deploy-Bundle.ps1 -RevitVersion 2025
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Deploy-Bundle.ps1 -RevitVersion 2025
    ```
+
+   `-ExecutionPolicy Bypass` 只對這一次執行有效，不改系統設定；少了它，預設原則會擋下 `.ps1`。
 
 3. 開 Revit 時若跳「安全性 - 無正負號的增益集」，按「載入一次」（DLL 還沒簽署）。
 
