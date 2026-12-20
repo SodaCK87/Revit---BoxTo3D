@@ -64,6 +64,7 @@ namespace BoxTo3D.Ui
         internal readonly RadioButton ReplaceRadio;
         internal readonly ComboBox GroupCombo;
         internal readonly Label HintLabel;
+        internal readonly Label PickHintLabel;
         internal readonly Button OkButton;
         internal readonly Button CloseButton;
 
@@ -105,6 +106,7 @@ namespace BoxTo3D.Ui
             SheetLabel = NewLabel("圖紙", Palette.Text1);
             ActionLabel = NewLabel("這次要", Palette.Text1);
             HintLabel = new Label { AutoSize = false, ForeColor = Palette.Warn, BackColor = Color.Transparent, Text = string.Empty };
+            PickHintLabel = NewLabel(LevelRangeDialog.PickHintText, Palette.Text1);
 
             var items = levels.Select(LevelRangeDialog.Display).ToArray();
             LevelList = new ListBox
@@ -139,7 +141,7 @@ namespace BoxTo3D.Ui
             ReplaceRadio = NewRadio(ReplaceText);
             NewGroupRadio.Checked = true;
 
-            OkButton = NewButton("確定");
+            OkButton = NewButton(LevelRangeDialog.OkText);
             CloseButton = NewButton("取消");
             CloseButton.BackColor = Palette.PanelWhite;
             CloseButton.ForeColor = Palette.Text1;
@@ -155,7 +157,7 @@ namespace BoxTo3D.Ui
                 DescriptionLabel, HelpLabel, LevelsLabel, LevelList,
                 OffsetLabel, OffsetInput, UnitLabel,
                 SheetLabel, SheetCombo, ActionLabel, NewGroupRadio, ReplaceRadio, GroupCombo,
-                HintLabel, OkButton, CloseButton,
+                HintLabel, PickHintLabel, OkButton, CloseButton,
             });
 
             foreach (var i in (selected ?? Enumerable.Empty<int>()).Distinct())
@@ -285,7 +287,7 @@ namespace BoxTo3D.Ui
 
         private void DoLayout(string[] items)
         {
-            foreach (var l in new[] { DescriptionLabel, HelpLabel, LevelsLabel, OffsetLabel, UnitLabel, SheetLabel, ActionLabel })
+            foreach (var l in new[] { DescriptionLabel, HelpLabel, LevelsLabel, OffsetLabel, UnitLabel, SheetLabel, ActionLabel, PickHintLabel })
             {
                 var sz = TextRenderer.MeasureText(l.Text, Font);
                 l.Size = new Size(sz.Width + 4, sz.Height + 2);
@@ -349,8 +351,13 @@ namespace BoxTo3D.Ui
             HintLabel.SetBounds(Pad, y, hintSize.Width + 4, hintSize.Height + 2);
             y += HintLabel.Height + RowGap;
 
+            // 拖框說明緊貼在按鈕上方
+            PickHintLabel.Location = new Point(Pad, y);
+            y += PickHintLabel.Height + Gap;
+
             int contentRight = new[]
             {
+                PickHintLabel.Right,
                 fieldX + listW,
                 UnitLabel.Right,
                 SheetCombo.Right,

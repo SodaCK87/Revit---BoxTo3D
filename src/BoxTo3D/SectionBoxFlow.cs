@@ -19,13 +19,34 @@ namespace BoxTo3D
         // 短於這個長度的邊視為「只點一下沒拖」
         private const double MinPickSizeMm = 10;
 
-        public static Dictionary<string, object> NewLog(UIApplication uiapp, string command) => new Dictionary<string, object>
+        /// <summary>
+        /// 新的執行紀錄。另記開始時間、上一次指令的結束時間與間隔，並放一個 timing_ms（StepTimer）給各段計時；
+        /// 舊欄位的名稱與順序不變，新欄位都接在後面。
+        /// </summary>
+        public static Dictionary<string, object> NewLog(UIApplication uiapp, string command)
         {
-            ["command"] = command,
-            ["time"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-            ["revit"] = uiapp.Application.VersionNumber + " " + uiapp.Application.VersionBuild,
-            ["addin_version"] = typeof(SectionBoxFlow).Assembly.GetName().Version.ToString(),
-        };
+            var timer = new StepTimer();
+            var started = DateTime.Now;
+            var log = new Dictionary<string, object>
+            {
+                ["command"] = command,
+                ["time"] = started.ToString("yyyy-MM-dd HH:mm:ss"),
+                ["revit"] = uiapp.Application.VersionNumber + " " + uiapp.Application.VersionBuild,
+                ["addin_version"] = typeof(SectionBoxFlow).Assembly.GetName().Version.ToString(),
+            };
+            log["execute_started_at"] = started.ToString(RunClock.TimeFormat);
+            var previous = RunClock.Load(RunClock.DefaultPath());
+            log["previous_end_at"] = previous?.EndedAt.ToString(RunClock.TimeFormat);
+            log["previous_command"] = previous?.Command;
+            log["previous_result"] = previous?.Result;
+            log["since_previous_end_ms"] = previous == null ? (object)null : Math.Round((started - previous.EndedAt).TotalMilliseconds, 0);
+            log["timing_ms"] = timer;
+            return log;
+        }
+
+        /// <summary>這份紀錄的分段計時；紀錄不是 NewLog 建的就給一個不寫進紀錄的。</summary>
+        public static StepTimer Timer(IDictionary<string, object> log) =>
+            log != null && log.TryGetValue("timing_ms", out var t) && t is StepTimer timer ? timer : new StepTimer();
 
         /// <summary>目前視圖不是樓板／天花板平面時提示並回 false。</summary>
         public static bool TryGetPlan(UIDocument uidoc, IDictionary<string, object> log, out ViewPlan plan)
@@ -52,9 +73,12 @@ namespace BoxTo3D
         {
             var uidoc = uiapp.ActiveUIDocument;
             var doc = uidoc.Document;
+            var timer = Timer(log);
+            timer.Mark("before_pick");
 
-            if (!TryPick(uidoc, plan, "拖一個矩形，決定 3D 剖面框的平面範圍（Esc 取消）", log, out var frame, out var rect))
+            if (!TryPick(uidoc, plan, "在平面上按住滑鼠左鍵拖一個框、放開即完成，決定 3D 剖面框的平面範圍；按 Esc 取消", log, out var frame, out var rect))
                 return Result.Cancelled;
+            timer.Mark("pick");
 
             var z = zProvider(log);
             log["z_min_mm"] = RevitConvert.Mm(z.ZMin);
@@ -84,10 +108,13 @@ namespace BoxTo3D
 
                 view3d.IsSectionBoxActive = true;
                 view3d.SetSectionBox(box);
+                timer.Mark("build_view");
                 tx.Commit();
+                timer.Mark("commit");
             }
 
             ShowAndZoom(uidoc, view3d, frame, rect, z, log);
+            timer.Mark("show_and_zoom");
             log["result"] = "ok";
             return Result.Succeeded;
         }

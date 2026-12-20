@@ -46,9 +46,16 @@ namespace BoxTo3D
         {
             try
             {
+                var ended = DateTime.Now;
+                if (log.TryGetValue("timing_ms", out var t) && t is StepTimer timer)
+                    timer.Total("total");
+                log["execute_ended_at"] = ended.ToString(RunClock.TimeFormat);
                 var path = PathOf();
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 File.WriteAllText(path, MiniJson.Serialize(log), new System.Text.UTF8Encoding(false));
+                log.TryGetValue("command", out var command);
+                log.TryGetValue("result", out var result);
+                RunClock.Save(RunClock.DefaultPath(), new PreviousRun(ended, command as string, result as string));
             }
             catch
             {

@@ -41,13 +41,15 @@ namespace BoxTo3D
         public static List<CompareSheetEntry> Collect(Document doc)
         {
             var list = new List<CompareSheetEntry>();
+            // 文字一次收齊、依所屬圖紙分好，不必每張圖紙各掃一次全模型
+            var notesBySheet = AllNotes(doc).ToLookup(n => RevitConvert.IdValue(n.OwnerViewId));
             foreach (var sheet in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>())
             {
                 if (sheet.IsPlaceholder || sheet.IsTemplate)
                     continue;
                 var mark = GroupMark.Read(sheet);
                 bool hasSheetMark = mark != null && mark.IsSheet;
-                var groups = ReadGroups(doc, sheet);
+                var groups = ReadGroups(doc, sheet, notesBySheet[RevitConvert.IdValue(sheet.Id)]);
                 bool hasViews = groups.Values.Any(g => g.Viewports.Count > 0);
                 if (hasSheetMark || hasViews)
                     list.Add(new CompareSheetEntry(sheet, hasSheetMark, groups));
@@ -55,7 +57,8 @@ namespace BoxTo3D
             return list.OrderBy(e => e.Sheet.SheetNumber, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        public static Dictionary<string, SheetGroup> ReadGroups(Document doc, ViewSheet sheet)
+        /// <summary>讀一張圖紙上的組：只讀標記（Extensible Storage），不量任何外框。notes 不給就自己找這張圖紙的文字。</summary>
+        public static Dictionary<string, SheetGroup> ReadGroups(Document doc, ViewSheet sheet, IEnumerable<TextNote> notes = null)
         {
             var groups = new Dictionary<string, SheetGroup>(StringComparer.Ordinal);
             SheetGroup Get(string id)
@@ -76,7 +79,7 @@ namespace BoxTo3D
                 g.Marks.Add(m);
                 g.Viewports.Add(vp);
             }
-            foreach (var note in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(TextNote)).Cast<TextNote>())
+            foreach (var note in notes ?? NotesOn(doc, sheet))
             {
                 var m = GroupMark.Read(note);
                 if (m == null || m.IsSheet || m.Role != GroupMarkData.RoleTitle)
@@ -87,6 +90,19 @@ namespace BoxTo3D
             }
             return groups;
         }
+
+        /// <summary>
+        /// 圖紙上的文字：全模型的文字依 OwnerViewId 篩，不用以圖紙為範圍的收集器。
+        /// 以視圖為範圍的收集器要先算出該視圖看得到什麼，列清單時不該為了讀標記去逼圖紙算一次（v0.4.2 卡頓懷疑點）。
+        /// </summary>
+        public static IEnumerable<TextNote> NotesOn(Document doc, ViewSheet sheet)
+        {
+            long id = RevitConvert.IdValue(sheet.Id);
+            return AllNotes(doc).Where(n => RevitConvert.IdValue(n.OwnerViewId) == id);
+        }
+
+        private static IEnumerable<TextNote> AllNotes(Document doc) =>
+            new FilteredElementCollector(doc).OfClass(typeof(TextNote)).Cast<TextNote>();
 
         /// <summary>組的上下範圍（紙面 mm）：頂＝組標題插入點，底＝視埠（含視埠標題）最低處。</summary>
         public static GroupBand Band(SheetGroup g)

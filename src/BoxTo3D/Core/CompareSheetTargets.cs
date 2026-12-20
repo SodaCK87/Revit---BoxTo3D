@@ -58,6 +58,16 @@ namespace BoxTo3D.Core
     public static class CompareGroups
     {
         /// <summary>
+        /// 這張圖紙下一組的組序號：只看傳入的（同一張圖紙上的）view／title 標記，取最小空號。
+        /// 圖紙標記、沒有 group_id 的、其他角色略過；建立者不分，圖紙上看得到的號碼都算用掉。
+        /// </summary>
+        public static int NextIndexOnSheet(IEnumerable<GroupMarkData> sheetMarks) =>
+            CompareNaming.FirstFreeGroupIndex((sheetMarks ?? Enumerable.Empty<GroupMarkData>())
+                .Where(m => m != null && !m.IsSheet && m.GroupId.Length > 0
+                    && (m.Role == GroupMarkData.RoleView || m.Role == GroupMarkData.RoleTitle))
+                .Select(m => m.GroupIndex));
+
+        /// <summary>
         /// 把一張圖紙上讀到的標記（視圖與組標題）按 group_id 收成組，依組序號排（同號再依建立時間）。
         /// 樓層取 view 標記，依 levelRank 由低到高（不認得的排最後、再依名稱）。圖紙標記與沒有 group_id 的略過。
         /// </summary>

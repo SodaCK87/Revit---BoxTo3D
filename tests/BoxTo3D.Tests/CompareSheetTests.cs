@@ -131,11 +131,63 @@ namespace BoxTo3D.Tests
             Assert.That(t, Is.EqualTo("第 3 組　12/20 14:05　B1、1F、2F"));
         }
 
-        [Test]
-        public void 下一個組序號()
+        [TestCase(new int[0], 1, TestName = "組序號_空圖紙得1")]
+        [TestCase(new[] { 2, 3 }, 1, TestName = "組序號_第1組刪掉後遞補1")]
+        [TestCase(new[] { 1, 3 }, 2, TestName = "組序號_刪掉中間號得該號")]
+        [TestCase(new[] { 1, 2 }, 3, TestName = "組序號_沒有空號接在後面")]
+        [TestCase(new[] { 3, 1, 1, 2, 5 }, 4, TestName = "組序號_重複與亂序也取最小空號")]
+        [TestCase(new[] { 0, -2, 2 }, 1, TestName = "組序號_零與負數不算用掉")]
+        public void 組序號取最小空號(int[] used, int expected)
         {
-            Assert.That(CompareNaming.NextGroupIndex(new int[0]), Is.EqualTo(1));
-            Assert.That(CompareNaming.NextGroupIndex(new[] { 1, 3, 3 }), Is.EqualTo(4), "刪掉中間的組不回收號碼");
+            Assert.That(CompareNaming.FirstFreeGroupIndex(used), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void 組序號_沒有傳入清單得1()
+        {
+            Assert.That(CompareNaming.FirstFreeGroupIndex(null), Is.EqualTo(1));
+            Assert.That(CompareGroups.NextIndexOnSheet(null), Is.EqualTo(1));
+        }
+
+        private static GroupMarkData Mark(string gid, int idx, string role, string level = "", string creator = "ben") =>
+            new GroupMarkData(gid, idx, "2026-12-20 10:00:00", creator, level, 500, role);
+
+        [Test]
+        public void 組序號每張圖紙各自計算_跨圖紙互不影響()
+        {
+            // 圖紙甲有第 1、2、3 組；圖紙乙只有第 2 組（第 1 組刪掉了）
+            var sheetA = new[]
+            {
+                Mark("a1", 1, GroupMarkData.RoleView, "L2"), Mark("a1", 1, GroupMarkData.RoleTitle),
+                Mark("a2", 2, GroupMarkData.RoleView, "L2"), Mark("a3", 3, GroupMarkData.RoleTitle),
+            };
+            var sheetB = new[] { Mark("b2", 2, GroupMarkData.RoleView, "L3"), Mark("b2", 2, GroupMarkData.RoleTitle) };
+            Assert.That(CompareGroups.NextIndexOnSheet(sheetA), Is.EqualTo(4));
+            Assert.That(CompareGroups.NextIndexOnSheet(sheetB), Is.EqualTo(1), "不沿用圖紙甲的號碼");
+            Assert.That(CompareGroups.NextIndexOnSheet(new GroupMarkData[0]), Is.EqualTo(1), "新圖紙從第 1 組起");
+        }
+
+        [Test]
+        public void 組序號只看view與title標記_不分建立者()
+        {
+            var marks = new[]
+            {
+                GroupMarkData.ForSheet("ben", "2026-12-20 10:00:00"),          // 圖紙標記略過
+                Mark("", 1, GroupMarkData.RoleView, "L2"),                     // 沒有 group_id 略過
+                Mark("x", 2, "other"),                                         // 不認得的角色略過
+                Mark("g", 1, GroupMarkData.RoleTitle, creator: "someone"),     // 別人建的組也算用掉
+            };
+            Assert.That(CompareGroups.NextIndexOnSheet(marks), Is.EqualTo(2));
+        }
+
+        [Test]
+        public void 不同圖紙同號的組_視圖名稱靠加序號仍唯一()
+        {
+            var taken = new HashSet<string>(StringComparer.Ordinal);
+            var first = CompareNaming.Unique(CompareNaming.ViewName("ben", 1, "L2"), taken);   // 圖紙甲第 1 組
+            var second = CompareNaming.Unique(CompareNaming.ViewName("ben", 1, "L2"), taken);  // 圖紙乙第 1 組
+            Assert.That(first, Is.EqualTo("框選3D - ben - 1 - L2"));
+            Assert.That(second, Is.EqualTo("框選3D - ben - 1 - L2 (2)"));
         }
 
         [Test]

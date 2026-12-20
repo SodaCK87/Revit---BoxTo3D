@@ -432,6 +432,22 @@ def sheet_unmarked(w):
     w['sheet'].mark = None
 
 
+def add_other_sheet(w):
+    # 另一張對照圖紙上已有第 1、2、3 組：組序號每張圖紙各自計算，不該被它影響
+    other = ViewSheet('BXT-ben-9')
+    other.mark = dict(w['sheet'].mark)
+    w['doc'].els.append(other)
+    for i in (1, 2, 3):
+        gid = 'o-%d' % i
+        v = View3D('框選3D - ben - %d - L2 (2)' % i, w['views'][next(iter(w['views']))]._bb)
+        v.mark = dict(group_id=gid, group_index=str(i), created='x', creator='ben', level='L2', offset_mm='500.0', role='view')
+        w['doc'].els.append(v)
+        other.vps.append(Viewport(v.Id, [0, -200 * i - 80, 100, -200 * i], [0, -200 * i - 88, 60, -200 * i - 80]))
+        n = TextNote(other.Id, '第 %d 組' % i, -200 * i + 20)
+        n.mark = dict(group_id=gid, group_index=str(i), created='x', creator='ben', level='', offset_mm='500.0', role='title')
+        w['doc'].els.append(n)
+
+
 def lr_z_garbage(lr):
     for x in lr['levels']:
         x['z_min_mm'], x['z_max_mm'] = 0.0, 1.0
@@ -472,6 +488,13 @@ CASES = [
     ('對照_取代_下面的組沒移而重疊', replaced_kw(120, mutate=below_not_moved), False),
     ('對照_取代_新組不在原列頂端', replaced_kw(120, mutate=new_not_at_top), False),
     ('對照_取代_樓層類別沒隱藏', replaced_kw(120, mutate=level_not_hidden), False),
+    # 組序號：每張圖紙各自取最小空號（v0.4.2）
+    ('正確_遞補中間號', dict(groups=(('g-1', 1, ['L2']), ('g-3', 3, ['L3']), ('g-2', 2, ['L4']))), True),
+    ('正確_第1組刪掉後新增得第1組', dict(groups=(('g-2', 2, ['L2']), ('g-1b', 1, ['L3']))), True),
+    ('正確_跨圖紙互不影響_新圖紙第1組', dict(groups=(('g-n', 1, ['L2']),), sheet_seq=2, mutate=add_other_sheet), True),
+    ('對照_沒遞補_取最大加1', dict(groups=(('g-1', 1, ['L2']), ('g-3', 3, ['L3']), ('g-4', 4, ['L4']))), False),
+    ('對照_號碼跨圖紙沿用', dict(groups=(('g-4', 4, ['L2']),), sheet_seq=2, mutate=add_other_sheet), False),
+    ('對照_取代沒沿用舊號', replaced_kw(80, lr_patch=lambda lr: lr.update(group_index=4)), False),
 ]
 
 bad = 0
@@ -502,6 +525,10 @@ SPECIFIC = [
     ('對照_取代_下面的組沒移而重疊_重疊', replaced_kw(120, mutate=below_not_moved), 'no_overlap'),
     ('對照_取代_新組不在原列頂端', replaced_kw(120, mutate=new_not_at_top), 'at_original_top'),
     ('對照_取代_樓層類別沒隱藏', replaced_kw(120, mutate=level_not_hidden), 'categories_hidden'),
+    ('對照_沒遞補_取最大加1', dict(groups=(('g-1', 1, ['L2']), ('g-3', 3, ['L3']), ('g-4', 4, ['L4']))),
+     'group_index_smallest_free'),
+    ('對照_號碼跨圖紙沿用', dict(groups=(('g-4', 4, ['L2']),), sheet_seq=2, mutate=add_other_sheet), 'group_index_smallest_free'),
+    ('對照_取代沒沿用舊號', replaced_kw(80, lr_patch=lambda lr: lr.update(group_index=4)), 'group_index_kept'),
 ]
 for name, kw, key in SPECIFIC:
     e = run(build(**kw))
@@ -529,8 +556,15 @@ ok = 'error' not in e and e['checks'].get('schema_found') is False and e['checks
 bad += not ok
 print('OK ' if ok else 'BAD', 'schema 不存在', e.get('error') or '')
 
+# 分段計時原樣帶進 runs
+e = run(build(lr_patch=lambda lr: lr.update(timing_ms={'dialog': 12.5, 'regenerate': 3400.0}, since_previous_end_ms=8000)))
+ok = 'error' not in e and e['last_run'].get('timing_ms') == {'dialog': 12.5, 'regenerate': 3400.0} \
+    and e['last_run'].get('since_previous_end_ms') == 8000 and e['checks'].get('all_pass') is True
+bad += not ok
+print('OK ' if ok else 'BAD', 'timing_ms 帶進 runs', e.get('last_run', {}).get('timing_ms'), e.get('error') or '')
+
 runs = json.load(open(os.path.join(WORK, 'P03-comparesheet.json'), encoding='utf-8'))['runs']
-ok = len(runs) == min(30, len(CASES) + len(SPECIFIC) + 3)
+ok = len(runs) == min(30, len(CASES) + len(SPECIFIC) + 4)
 bad += not ok
 print('OK ' if ok else 'BAD', 'runs 累積筆數', len(runs))
 sys.exit(1 if bad else 0)

@@ -51,6 +51,7 @@ namespace BoxTo3D
             var uidoc = uiapp.ActiveUIDocument;
             var log = SectionBoxFlow.NewLog(uiapp, nameof(CompareSheetCommand));
             log["mode"] = "compare_sheet";
+            var timer = SectionBoxFlow.Timer(log);
             try
             {
                 if (!SectionBoxFlow.TryGetPlan(uidoc, log, out var plan))
@@ -65,6 +66,7 @@ namespace BoxTo3D
                     log["result"] = "no_levels";
                     return Result.Cancelled;
                 }
+                timer.Mark("read_levels");
 
                 var names = sorted.Select(l => l.Name).ToList();
                 var genName = plan.GenLevel?.Name;
@@ -73,7 +75,7 @@ namespace BoxTo3D
                 var remembered = CompareSheetMemory.Load(memoryPath);
                 var preselect = CompareSheetMemory.Resolve(remembered, names, genIndex);
 
-                // 外掛建過的對照圖紙與上面的組，給對話框選
+                // 外掛建過的對照圖紙與上面的組，給對話框選：只讀標記組出顯示文字，不量任何外框
                 var rank = new Dictionary<string, int>(StringComparer.Ordinal);
                 for (int i = 0; i < names.Count; i++)
                     if (!rank.ContainsKey(names[i]))
@@ -84,15 +86,19 @@ namespace BoxTo3D
                         n => rank.TryGetValue(n, out var r) ? r : int.MaxValue))).ToList();
                 int sheetDefault = CompareSheetMemory.ResolveSheet(remembered.Sheet, targets.Select(t => t.Number).ToList());
                 log["compare_sheets_found"] = entries.Count;
+                timer.Mark("list_sheets");
 
                 CompareSheetChoice choice;
                 var forDialog = sorted.Select(l => new LevelEntry(l.Name, RevitConvert.FtToMm(l.Elevation))).ToList();
                 using (var dlg = new CompareSheetDialog(forDialog, preselect, remembered.OffsetCm, targets, sheetDefault))
                 {
                     var owner = new LevelRangeBoxCommand.OwnerWindow(System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle);
+                    timer.Mark("dialog_setup");
+                    timer.Total("before_dialog");
                     dlg.ShowDialog(owner);
                     choice = dlg.Choice;
                 }
+                timer.Mark("dialog");
                 if (choice == null)
                 {
                     log["result"] = "dialog_cancelled";
@@ -112,9 +118,11 @@ namespace BoxTo3D
                 log["group_action"] = choice.IsReplace ? "replace" : "append";
                 if (choice.IsReplace)
                     log["replaced_group_id"] = choice.ReplaceGroupId;
+                timer.Mark("before_pick");
 
-                if (!SectionBoxFlow.TryPick(uidoc, plan, "拖一個矩形，決定對照視圖的平面範圍（Esc 取消）", log, out var frame, out var rect))
+                if (!SectionBoxFlow.TryPick(uidoc, plan, "在平面上按住滑鼠左鍵拖一個框、放開即完成，決定對照視圖的平面範圍；按 Esc 取消", log, out var frame, out var rect))
                     return Result.Cancelled;
+                timer.Mark("pick");
                 log["frame_basis_x"] = frame.BasisX.ToString();
                 log["frame_basis_y"] = frame.BasisY.ToString();
 
@@ -163,6 +171,7 @@ namespace BoxTo3D
             var doc = uidoc.Document;
             var user = uidoc.Application.Application.Username;
             log["user"] = user;
+            var timer = SectionBoxFlow.Timer(log);
 
             var levelLogs = new List<Dictionary<string, object>>();
             log["levels"] = levelLogs;
@@ -175,6 +184,57 @@ namespace BoxTo3D
                 {
                     var now = DateTime.Now;
                     var created = now.ToString("yyyy-MM-dd HH:mm:ss");
+
+                    // 0. 先量、先決定組序號：交易裡還沒改任何東西，外框是上次提交後的狀態，不必 Regenerate。
+                    //    只量選定的這張圖紙；新增一組要既有東西的最低緣，取代要舊組與其他各組的上下範圍。
+                    GroupBand oldBand = null;
+                    var below = new List<SheetGroup>();
+                    var existing = new List<SheetRect>();
+                    int existingCount = 0;
+                    List<ElementId> doomed = null;
+                    int groupIndex;
+                    if (target == null)
+                    {
+                        groupIndex = CompareGroups.NextIndexOnSheet(Enumerable.Empty<GroupMarkData>());
+                    }
+                    else
+                    {
+                        var groups = CompareSheetStore.ReadGroups(doc, target.Sheet);
+                        if (replaceGroupId != null)
+                        {
+                            if (!groups.TryGetValue(replaceGroupId, out var old) || (oldBand = CompareSheetStore.Band(old)) == null)
+                                throw new InvalidOperationException("要取代的那一組已經不在這張圖紙上，請重新執行。");
+                            groupIndex = old.Marks[0].GroupIndex;
+                            var bands = groups.Values.Where(g => g.GroupId != replaceGroupId)
+                                .Select(g => (g, band: CompareSheetStore.Band(g))).Where(x => x.band != null).ToList();
+                            var belowKeys = new HashSet<string>(SheetLayout.Below(bands.Select(x => x.band), oldBand).Select(b => b.Key));
+                            below = bands.Where(x => belowKeys.Contains(x.g.GroupId)).Select(x => x.g).ToList();
+                            log["replaced_group_index"] = groupIndex;
+                            log["replaced_top_mm"] = Math.Round(oldBand.Top, 1);
+                            log["replaced_bottom_mm"] = Math.Round(oldBand.Bottom, 1);
+                            log["below_groups"] = bands.Where(x => belowKeys.Contains(x.g.GroupId)).Select(x => new Dictionary<string, object>
+                            {
+                                ["group_id"] = x.g.GroupId,
+                                ["top_before_mm"] = Math.Round(x.band.Top, 1),
+                                ["bottom_before_mm"] = Math.Round(x.band.Bottom, 1),
+                            }).ToList();
+                            doomed = CompareSheetStore.MarkedElements(doc, replaceGroupId);
+                            // 與 v0.4.1 一樣是「刪掉舊組之後」圖紙上的視埠與文字數
+                            var doomedSet = new HashSet<long>(doomed.Select(RevitConvert.IdValue));
+                            existingCount = target.Sheet.GetAllViewports()
+                                .Select(id => doc.GetElement(id) as Viewport)
+                                .Count(vp => vp != null && !doomedSet.Contains(RevitConvert.IdValue(vp.ViewId)))
+                                + CompareSheetStore.NotesOn(doc, target.Sheet).Count(n => !doomedSet.Contains(RevitConvert.IdValue(n.Id)));
+                        }
+                        else
+                        {
+                            // 組序號只看這張圖紙上的組，取最小空號（刪掉的號碼會被遞補）
+                            groupIndex = CompareGroups.NextIndexOnSheet(groups.Values.SelectMany(g => g.Marks));
+                            existing = ExistingRectsMm(doc, target.Sheet);
+                            existingCount = existing.Count;
+                        }
+                    }
+                    timer.Mark("measure_existing");
 
                     sheet = target?.Sheet;
                     log["sheet_created"] = sheet == null;
@@ -195,38 +255,14 @@ namespace BoxTo3D
                     var sheetNumber = sheet.SheetNumber;
                     log["sheet_number"] = sheetNumber;
                     log["sheet_name"] = sheet.Name;
+                    timer.Mark("sheet_ready");
 
-                    // 0. 取代：先量舊組與它下面各組的位置，再刪舊組帶標記的視圖（視埠跟著消失）與組標題
-                    GroupBand oldBand = null;
-                    var below = new List<SheetGroup>();
-                    int groupIndex;
-                    if (replaceGroupId != null)
+                    // 取代：刪舊組帶標記的視圖（視埠跟著消失）與組標題。刪除當下生效，後面取名與放視埠不必先 Regenerate
+                    if (doomed != null)
                     {
-                        var groups = CompareSheetStore.ReadGroups(doc, sheet);
-                        if (!groups.TryGetValue(replaceGroupId, out var old) || (oldBand = CompareSheetStore.Band(old)) == null)
-                            throw new InvalidOperationException("要取代的那一組已經不在這張圖紙上，請重新執行。");
-                        groupIndex = old.Marks[0].GroupIndex;
-                        var bands = groups.Values.Where(g => g.GroupId != replaceGroupId)
-                            .Select(g => (g, band: CompareSheetStore.Band(g))).Where(x => x.band != null).ToList();
-                        var belowKeys = new HashSet<string>(SheetLayout.Below(bands.Select(x => x.band), oldBand).Select(b => b.Key));
-                        below = bands.Where(x => belowKeys.Contains(x.g.GroupId)).Select(x => x.g).ToList();
-                        log["replaced_group_index"] = groupIndex;
-                        log["replaced_top_mm"] = Math.Round(oldBand.Top, 1);
-                        log["replaced_bottom_mm"] = Math.Round(oldBand.Bottom, 1);
-                        log["below_groups"] = bands.Where(x => belowKeys.Contains(x.g.GroupId)).Select(x => new Dictionary<string, object>
-                        {
-                            ["group_id"] = x.g.GroupId,
-                            ["top_before_mm"] = Math.Round(x.band.Top, 1),
-                            ["bottom_before_mm"] = Math.Round(x.band.Bottom, 1),
-                        }).ToList();
-                        var doomed = CompareSheetStore.MarkedElements(doc, replaceGroupId);
                         doc.Delete(doomed);
                         log["deleted_elements"] = doomed.Count;
-                        doc.Regenerate();
-                    }
-                    else
-                    {
-                        groupIndex = CompareNaming.NextGroupIndex(ExistingGroupIndexes(doc, user));
+                        timer.Mark("delete_old");
                     }
 
                     // 取代時 group_id 換新：一次拖框一個識別，探針與管理視窗才分得出新舊；組序號沿用
@@ -236,7 +272,7 @@ namespace BoxTo3D
                     log["group_index"] = groupIndex;
                     log["created"] = mark.Created;
 
-                    // 1. 每層一張 3D 視圖：剖面框、比例、組別標記
+                    // 1. 每層一張 3D 視圖：剖面框、比例、組別標記。名稱帶組序號，不同圖紙同號靠 Unique 加「 (2)」
                     var taken = new HashSet<string>(
                         new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Select(v => v.Name),
                         StringComparer.Ordinal);
@@ -275,35 +311,26 @@ namespace BoxTo3D
                             ["hidden_categories"] = hidden,
                         });
                     }
+                    timer.Mark("create_views");
 
-                    // 2. 先量圖紙上既有東西的最低緣，再放新的（新的視埠與標題還沒建，不會把自己量進去）
-                    doc.Regenerate();
-                    var existing = ExistingRectsMm(doc, sheet);
                     var groupTop = oldBand != null ? oldBand.Top : SheetLayout.GroupTop(SheetLayout.LowestBottom(existing), Spacing);
-                    log["sheet_existing_items"] = existing.Count;
+                    log["sheet_existing_items"] = existingCount;
 
-                    // 3. 組標題：放在列的上方靠左，量它的外框決定視埠列從哪裡開始
-                    double titleHeightMm = FallbackTitleHeightMm;
+                    // 2. 組標題（列的上方靠左）與各層視埠（先放在原點）一起建好，只 Regenerate 一次再量標題高與視埠外框
+                    TextNote note = null;
                     var noteTypeId = TextNoteTypeId(doc);
                     if (noteTypeId != ElementId.InvalidElementId)
                     {
                         var title = CompareNaming.GroupTitle(groupIndex, now, plans.Select(p => p.Name));
-                        var note = TextNote.Create(doc, sheet.Id,
+                        note = TextNote.Create(doc, sheet.Id,
                             new XYZ(RevitConvert.MmToFt(Spacing.Left), RevitConvert.MmToFt(groupTop), 0), title, noteTypeId);
                         GroupMark.Write(note, mark.WithRole(GroupMarkData.RoleTitle, string.Empty));
-                        doc.Regenerate();
-                        var bb = note.get_BoundingBox(sheet);
-                        if (bb != null)
-                            titleHeightMm = Math.Max(0, groupTop - RevitConvert.FtToMm(bb.Min.Y));
                         log["title"] = title;
                     }
                     else
                     {
                         log["title"] = null;
                     }
-                    log["title_height_mm"] = Math.Round(titleHeightMm, 1);
-
-                    // 4. 視埠：先放在原點，量框與視埠標題的聯集，再照排版移過去
                     var viewports = new List<Viewport>();
                     foreach (var view in views)
                     {
@@ -311,8 +338,19 @@ namespace BoxTo3D
                             throw new InvalidOperationException($"3D 視圖「{view.Name}」無法放到圖紙 {sheetNumber}。");
                         viewports.Add(Viewport.Create(doc, sheet.Id, view.Id, XYZ.Zero));
                     }
+                    timer.Mark("create_title_and_viewports");
                     doc.Regenerate();
+                    timer.Mark("regenerate");
+
+                    double titleHeightMm = FallbackTitleHeightMm;
+                    var bb = note?.get_BoundingBox(sheet);
+                    if (bb != null)
+                        titleHeightMm = Math.Max(0, groupTop - RevitConvert.FtToMm(bb.Min.Y));
+                    log["title_height_mm"] = Math.Round(titleHeightMm, 1);
                     var extents = viewports.Select(Extent).ToList();
+                    timer.Mark("measure_new");
+
+                    // 3. 視埠照排版移過去
                     var placement = SheetLayout.Place(extents, groupTop, titleHeightMm, Spacing);
                     for (int i = 0; i < viewports.Count; i++)
                     {
@@ -324,8 +362,9 @@ namespace BoxTo3D
                     }
                     log["group_top_mm"] = Math.Round(groupTop, 1);
                     log["group_bottom_mm"] = Math.Round(placement.Bottom, 1);
+                    timer.Mark("place_viewports");
 
-                    // 5. 取代：下面各組（帶標記的視埠與標題）整體移動新舊兩組最低緣的差，組距不變；其他東西不動
+                    // 4. 取代：下面各組（帶標記的視埠與標題）整體移動新舊兩組最低緣的差，組距不變；其他東西不動
                     if (oldBand != null)
                     {
                         double shiftMm = SheetLayout.ReplaceShift(oldBand.Bottom, placement.Bottom);
@@ -342,9 +381,11 @@ namespace BoxTo3D
                         }
                         log["shift_mm"] = Math.Round(shiftMm, 1);
                         log["shifted_groups"] = below.Count;
+                        timer.Mark("shift_below");
                     }
 
                     tx.Commit();
+                    timer.Mark("commit");
                 }
                 catch
                 {
@@ -355,20 +396,9 @@ namespace BoxTo3D
             }
 
             ShowSheet(uidoc, sheet, log);
+            timer.Mark("show_sheet");
             log["result"] = "ok";
             return Result.Succeeded;
-        }
-
-        private static IEnumerable<int> ExistingGroupIndexes(Document doc, string user)
-        {
-            var elements = new FilteredElementCollector(doc).OfClass(typeof(View3D)).Cast<Element>()
-                .Concat(new FilteredElementCollector(doc).OfClass(typeof(TextNote)));
-            foreach (var e in elements)
-            {
-                var m = GroupMark.Read(e);
-                if (m != null && string.Equals(m.Creator, user, StringComparison.Ordinal))
-                    yield return m.GroupIndex;
-            }
         }
 
         private static string TemplateName(View view) =>
@@ -428,7 +458,7 @@ namespace BoxTo3D
                 if (doc.GetElement(id) is Viewport vp)
                     rects.Add(SheetGeometry.UnionMm(vp));
             }
-            foreach (var note in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(TextNote)).Cast<TextNote>())
+            foreach (var note in CompareSheetStore.NotesOn(doc, sheet))
             {
                 var bb = note.get_BoundingBox(sheet);
                 if (bb != null)

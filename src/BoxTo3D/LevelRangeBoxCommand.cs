@@ -24,6 +24,7 @@ namespace BoxTo3D
             var uidoc = uiapp.ActiveUIDocument;
             var log = SectionBoxFlow.NewLog(uiapp, nameof(LevelRangeBoxCommand));
             log["mode"] = "level_range";
+            var timer = SectionBoxFlow.Timer(log);
             try
             {
                 if (!SectionBoxFlow.TryGetPlan(uidoc, log, out var plan))
@@ -52,9 +53,11 @@ namespace BoxTo3D
                 using (var dlg = new LevelRangeDialog(forDialog, start, end, remembered.OffsetCm))
                 {
                     var owner = new OwnerWindow(System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle);
+                    timer.Mark("before_dialog");
                     dlg.ShowDialog(owner);
                     choice = dlg.Choice;
                 }
+                timer.Mark("dialog");
                 if (choice == null)
                 {
                     log["result"] = "dialog_cancelled";

@@ -4,6 +4,8 @@
 # 只取自 last-run 的：拖框兩點、選的樓層名稱、外擴、group_id、圖紙編號（這些是使用者的輸入或這次執行的識別）；
 # 取代模式另取被取代那組的 group_id 與它和下面各組「取代前」的上下緣（取代後模型裡已經量不到）。
 # 每張新 3D 另驗：沒有視圖樣板、比例 1:100、基準與範圍類別已隱藏；圖紙另驗帶 role＝sheet 的圖紙標記。
+# 組序號（v0.4.2）：新增一組＝這張圖紙上「其他組」用掉的號碼裡最小空號（只看這張圖紙的 view／title 標記），取代＝被取代那組的號碼。
+# last-run 的分段計時（timing_ms 與前後兩次的時間差）原樣帶進 runs，不檢查。
 # 每跑一次在輸出檔的 runs 尾端追加一筆。
 import clr
 import json
@@ -134,7 +136,9 @@ try:
         'time', 'result', 'mode', 'plan', 'plan_type', 'picked_min_mm', 'picked_max_mm', 'frame_flipped',
         'offset_mm', 'group_id', 'group_index', 'sheet_number', 'sheet_created', 'sheet_choice', 'sheet_mark_added',
         'group_action', 'replaced_group_id', 'replaced_group_index', 'replaced_top_mm', 'replaced_bottom_mm',
-        'below_groups', 'shift_mm', 'levels', 'error'))
+        'below_groups', 'shift_mm', 'levels', 'error',
+        'execute_started_at', 'execute_ended_at', 'previous_end_at', 'previous_command', 'previous_result',
+        'since_previous_end_ms', 'timing_ms'))
 
     checks = {}
     if lr.get('result') != 'ok' or lr.get('mode') != 'compare_sheet':
@@ -276,6 +280,30 @@ try:
             checks['title_found'] = len(titles) == 1
             entry['sheet']['titles'] = titles
 
+            # 組序號：這張圖紙上其他組（視埠的 3D 視圖標記與圖紙上的組標題標記）用掉的號碼，取最小空號
+            others = set()
+            for vp in vps:
+                m = read_mark(doc.GetElement(vp.ViewId), schema)
+                if m is not None and m['role'] == 'view' and m['group_id'] and m['group_id'] != group_id:
+                    others.add(m['group_index'])
+            for n in FilteredElementCollector(doc, sheet.Id).OfClass(TextNote):
+                m = read_mark(n, schema)
+                if m is not None and m['role'] == 'title' and m['group_id'] and m['group_id'] != group_id:
+                    others.add(m['group_index'])
+            used = set()
+            for x in others:
+                try:
+                    used.add(int(x))
+                except (TypeError, ValueError):
+                    pass
+            smallest = 1
+            while smallest in used:
+                smallest += 1
+            entry['sheet']['other_group_indexes'] = sorted(used)
+            entry['sheet']['smallest_free_index'] = smallest
+            if not replace:
+                checks['group_index_smallest_free'] = str(lr.get('group_index')) == str(smallest)
+
             if replace:
                 # 5. 取代：舊組的視圖與標題都不在、組序號沿用、新組在舊組頂端、下面各組與新組的距離和自己的高度都沒變
                 old_id = lr.get('replaced_group_id')
@@ -315,6 +343,8 @@ try:
         else:
             for k in ('all_on_sheet', 'same_row', 'left_to_right_by_elevation', 'no_overlap', 'title_found'):
                 checks[k] = False
+            if not replace:
+                checks['group_index_smallest_free'] = False
             if replace:
                 for k in ('old_group_gone', 'group_index_kept', 'at_original_top', 'below_gaps_kept'):
                     checks[k] = False
@@ -326,6 +356,8 @@ try:
                 'no_overlap', 'title_found']
         if replace:
             keys += ['old_group_gone', 'group_index_kept', 'at_original_top', 'below_gaps_kept']
+        else:
+            keys += ['group_index_smallest_free']
         checks['all_pass'] = all(checks[k] for k in keys)
     entry['checks'] = checks
 except Exception:

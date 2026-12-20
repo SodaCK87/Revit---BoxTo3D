@@ -89,6 +89,17 @@ namespace BoxTo3D.Tests
         }
 
         [Test]
+        public void 確定鈕說明接著拖框_按鈕上方有拖框說明()
+        {
+            using var d = new LevelRangeDialog(Levels, 1, 2, 50);
+            Assert.That(d.OkButton.Text, Is.EqualTo("確定，接著拖框"));
+            Assert.That(d.PickHintLabel.Text, Is.EqualTo("按確定後，在平面上按住滑鼠拖一個框；按 Esc 取消。"));
+            Assert.That(d.PickHintLabel.Bottom, Is.LessThanOrEqualTo(d.OkButton.Top), "說明在按鈕上方");
+            Assert.That(d.OkButton.Top - d.PickHintLabel.Bottom, Is.LessThanOrEqualTo(12), "緊貼按鈕，看得出是在講這顆鈕");
+            Assert.That(d.PickHintLabel.Top, Is.GreaterThanOrEqualTo(d.HintLabel.Bottom), "不壓到錯誤提示");
+        }
+
+        [Test]
         public void 確定鈕是識別青底白字()
         {
             using var d = new LevelRangeDialog(Levels, 1, 2, 50);
@@ -105,7 +116,7 @@ namespace BoxTo3D.Tests
                 d.StartCombo.SelectedIndex = 4;
             var client = new Rectangle(Point.Empty, d.ClientSize);
             var controls = d.Controls.Cast<Control>().ToList();
-            Assert.That(controls.Count, Is.EqualTo(11));
+            Assert.That(controls.Count, Is.EqualTo(12));
             foreach (var c in controls)
                 Assert.That(client.Contains(c.Bounds), Is.True, $"{c.GetType().Name}「{c.Text}」{c.Bounds} 超出 {d.ClientSize}");
             for (int i = 0; i < controls.Count; i++)
@@ -119,7 +130,7 @@ namespace BoxTo3D.Tests
         {
             using var d = new LevelRangeDialog(Levels, 1, 2, 50);
             d.StartCombo.SelectedIndex = 4;   // 讓提示字出現
-            var labels = new[] { d.DescriptionLabel, d.StartLabel, d.EndLabel, d.OffsetLabel, d.UnitLabel, d.HintLabel };
+            var labels = new[] { d.DescriptionLabel, d.StartLabel, d.EndLabel, d.OffsetLabel, d.UnitLabel, d.HintLabel, d.PickHintLabel };
             foreach (var l in labels)
             {
                 var need = TextRenderer.MeasureText(l.Text, l.Font);

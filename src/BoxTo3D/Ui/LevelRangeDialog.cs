@@ -44,6 +44,10 @@ namespace BoxTo3D.Ui
 
         internal const string EndBelowStartMessage = "結束樓層不可低於起始樓層，請重新選擇。";
 
+        // 兩個對話框共用：按確定後對話框關掉、要使用者回平面拖框，只靠狀態列提示會以為沒反應（0.4.1 實測回報）
+        internal const string OkText = "確定，接著拖框";
+        internal const string PickHintText = "按確定後，在平面上按住滑鼠拖一個框；按 Esc 取消。";
+
         private const int Pad = 12;
         private const int Gap = 8;
         private const int RowGap = 10;
@@ -54,6 +58,7 @@ namespace BoxTo3D.Ui
         internal readonly Label OffsetLabel;
         internal readonly Label UnitLabel;
         internal readonly Label HintLabel;
+        internal readonly Label PickHintLabel;
         internal readonly ComboBox StartCombo;
         internal readonly ComboBox EndCombo;
         internal readonly NumericUpDown OffsetInput;
@@ -89,6 +94,7 @@ namespace BoxTo3D.Ui
             OffsetLabel = NewLabel("上下外擴", Text1);
             UnitLabel = NewLabel("公分", Text1);
             HintLabel = new Label { AutoSize = false, ForeColor = Warn, BackColor = Color.Transparent, Text = string.Empty };
+            PickHintLabel = NewLabel(PickHintText, Text1);
 
             var items = levels.Select(Display).ToArray();
             StartCombo = NewCombo(items);
@@ -105,7 +111,7 @@ namespace BoxTo3D.Ui
                 ForeColor = Text1,
             };
 
-            OkButton = NewButton("確定");
+            OkButton = NewButton(OkText);
             CloseButton = NewButton("取消");
             CloseButton.BackColor = PanelWhite;
             CloseButton.ForeColor = Text1;
@@ -119,7 +125,7 @@ namespace BoxTo3D.Ui
             Controls.AddRange(new Control[]
             {
                 DescriptionLabel, StartLabel, StartCombo, EndLabel, EndCombo,
-                OffsetLabel, OffsetInput, UnitLabel, HintLabel, OkButton, CloseButton,
+                OffsetLabel, OffsetInput, UnitLabel, HintLabel, PickHintLabel, OkButton, CloseButton,
             });
 
             StartCombo.SelectedIndex = Clamp(startIndex, levels.Count);
@@ -175,7 +181,7 @@ namespace BoxTo3D.Ui
         private void DoLayout(string[] items)
         {
             // 標籤不用 AutoSize：AutoSize 給的寬比 TextRenderer.MeasureText 少 1 px（測試量到），改成量好再留邊距
-            foreach (var l in new[] { DescriptionLabel, StartLabel, EndLabel, OffsetLabel, UnitLabel })
+            foreach (var l in new[] { DescriptionLabel, StartLabel, EndLabel, OffsetLabel, UnitLabel, PickHintLabel })
             {
                 var sz = TextRenderer.MeasureText(l.Text, Font);
                 l.Size = new Size(sz.Width + 4, sz.Height + 2);
@@ -210,12 +216,17 @@ namespace BoxTo3D.Ui
             HintLabel.SetBounds(Pad, y, hintSize.Width + 4, hintSize.Height + 2);
             y += HintLabel.Height + RowGap;
 
+            // 拖框說明緊貼在按鈕上方
+            PickHintLabel.Location = new Point(Pad, y);
+            y += PickHintLabel.Height + Gap;
+
             int contentRight = new[]
             {
                 fieldX + comboW,
                 UnitLabel.Right,
                 DescriptionLabel.Right,
                 HintLabel.Right,
+                PickHintLabel.Right,
             }.Max();
 
             int btnW = new[] { OkButton, CloseButton }.Max(b => TextRenderer.MeasureText(b.Text, Font).Width) + 36;

@@ -80,11 +80,17 @@ namespace BoxTo3D.Core
             + time.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) + "　"
             + string.Join("、", levelNames ?? Enumerable.Empty<string>());
 
-        /// <summary>這個人已有的組序號取最大值＋1；沒有就從 1 開始。刪掉中間的組不回收號碼。</summary>
-        public static int NextGroupIndex(IEnumerable<int> existing)
+        /// <summary>
+        /// 新一組的組序號：已用號碼（同一張圖紙上的）裡沒出現的最小正整數，刪掉的號碼會被遞補。
+        /// 0 與負數視同沒用到。
+        /// </summary>
+        public static int FirstFreeGroupIndex(IEnumerable<int> used)
         {
-            var list = (existing ?? Enumerable.Empty<int>()).ToList();
-            return list.Count == 0 ? 1 : Math.Max(1, list.Max() + 1);
+            var set = new HashSet<int>((used ?? Enumerable.Empty<int>()).Where(i => i > 0));
+            int n = 1;
+            while (set.Contains(n))
+                n++;
+            return n;
         }
 
         private static bool Contains(ISet<string> taken, string s) =>
