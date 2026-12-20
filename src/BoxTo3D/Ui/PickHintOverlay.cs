@@ -129,7 +129,7 @@ namespace BoxTo3D.Ui
 
         /// <summary>
         /// 顯示提示、執行拖框、收掉提示。提示本身出錯不影響拖框。
-        /// 紀錄 pick_hint：shown、ticks（計時器在拖框期間有沒有在跑）、moves、foreground_kept（顯示前後前景視窗相同）。
+        /// 紀錄 pick_hint：shown、ticks（計時器在拖框期間有沒有在跑）、moves、foreground_kept（顯示後前景視窗不是提示本身）。
         /// </summary>
         public static T Around<T>(Func<T> pick, IDictionary<string, object> log, string text = DefaultText)
         {
@@ -137,7 +137,6 @@ namespace BoxTo3D.Ui
             var info = new Dictionary<string, object> { ["shown"] = false };
             try
             {
-                var before = GetForegroundWindow();
                 hint = new PickHintOverlay(text);
                 var pos = Cursor.Position;
                 hint.CreateControl();
@@ -145,7 +144,8 @@ namespace BoxTo3D.Ui
                 hint.Show();
                 hint._timer.Start();
                 info["shown"] = true;
-                info["foreground_kept"] = GetForegroundWindow() == before;
+                // 不比顯示前後是否相同：對話框剛關、前景還在交接，0.4.3 實測三次都判 false，拖框卻都正常完成
+                info["foreground_kept"] = GetForegroundWindow() != hint.Handle;
             }
             catch (Exception ex)
             {
