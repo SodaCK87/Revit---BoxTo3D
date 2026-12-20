@@ -5,9 +5,16 @@ namespace BoxTo3D
 {
     public class App : IExternalApplication
     {
+        // 使用者的自製外掛共用同一個頁籤，每支外掛一個面板（使用者定案）
+        internal const string TabName = "蘇打 BIM";
+        internal const string PanelName = "局部 3D";
+
         public Result OnStartup(UIControlledApplication application)
         {
-            var panel = application.CreateRibbonPanel("框選 3D");
+            // 別支外掛可能已建好同名頁籤，這時 CreateRibbonTab 會擲例外
+            try { application.CreateRibbonTab(TabName); }
+            catch (Autodesk.Revit.Exceptions.ArgumentException) { }
+            var panel = application.CreateRibbonPanel(TabName, PanelName);
             var path = Assembly.GetExecutingAssembly().Location;
 
             var viewRange = new PushButtonData(

@@ -64,5 +64,5 @@ Write-Host '接下來：'
 Write-Host '  1. 開啟 Revit。'
 Write-Host '  2. 跳出「安全性 - 無正負號的增益集」時，按「永遠載入」。'
 Write-Host '     （同一版只會問一次，以後換新版會再問一次。）'
-Write-Host '  3. 到「增益集」頁籤，找「框選 3D」。'
+Write-Host '  3. Ribbon 上會多一個「蘇打 BIM」頁籤，四顆按鈕在「局部 3D」面板。'
 exit 0
